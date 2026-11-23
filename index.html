@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>動作確認</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 16px; line-height: 1.6; }
+  section { border: 1px solid #ccc; border-radius: 8px; padding: 12px; margin-bottom: 16px; }
+  h2 { font-size: 1rem; margin: 0 0 8px; }
+  button { font-size: 1rem; padding: 8px 16px; }
+  pre { background: #f4f4f4; padding: 8px; white-space: pre-wrap; word-break: break-all; font-size: 0.85rem; }
+  #gallery img { width: 100%; margin-top: 8px; border-radius: 4px; }
+  .ok { color: #0a7a2f; } .ng { color: #b00020; }
+</style>
+</head>
+<body>
+<h1>動作確認ページ</h1>
+
+<section>
+  <h2>1. 匿名ログイン</h2>
+  <div id="loginStatus">確認中…</div>
+</section>
+
+<section>
+  <h2>2. 写真をアップロード</h2>
+  <input type="file" id="fileInput" accept="image/*">
+  <pre id="uploadLog">（写真を選ぶと、位置情報を消して縮小してから送ります）</pre>
+</section>
+
+<section>
+  <h2>3. アップロードされた写真</h2>
+  <button id="reloadBtn">再読み込み</button>
+  <div id="gallery"></div>
+</section>
+
+<script>
+const SUPABASE_URL = 'https://zqnyoflatbnhggjrtdjk.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_KuzXu_ggOF3dftOBWos33A_g5M-0uWw';
+const BUCKET = 'test-photos';
+const MAX_SIDE = 1600;   // 長辺の最大ピクセル
+const QUALITY = 0.8;     // JPEG画質
+
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+let userId = null;
+
+const $ = (id) => document.getElementById(id);
+const log = (msg) => { $('uploadLog').textContent += '\n' + msg; };
+
+// JPEGの先頭部分に EXIF（APP1 "Exif"）が含まれるか調べる
+async function hasExif(blob) {
+  const buf = new Uint8Array(await blob.slice(0, 65536).arrayBuffer());
+  for (let i = 0; i < buf.length - 9; i++) {
+    if (buf[i] === 0xFF && buf[i + 1] === 0xE1 &&
+        buf[i + 4] === 0x45 && buf[i + 5] === 0x78 && buf[i + 6] === 0x69 && buf[i + 7] === 0x66) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// 画像を読み込む（向きは撮影時の情報に従って補正される）
+async function loadImage(file) {
+  try {
+    return await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch (e) {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    URL.revokeObjectURL(url);
+    return img;
+  }
+}
+
+// 描き直してJPEGで保存し直す → EXIF（位置情報を含む）は引き継がれない
+async function sanitize(file) {
+  const img = await loadImage(file);
+  const w0 = img.width, h0 = img.height;
+  const scale = Math.min(1, MAX_SIDE / Math.max(w0, h0));
+  const w = Math.round(w0 * scale), h = Math.round(h0 * scale);
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+  const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', QUALITY));
+  return { blob, w0, h0, w, h };
+}
+
+async function login() {
+  let { data: { session } } = await sb.auth.getSession();
+  if (!session) {
+    const { data, error } = await sb.auth.signInAnonymously();
+    if (error) {
+      $('loginStatus').innerHTML = '<span class="ng">失敗：' + error.message + '</span>';
+      return;
+    }
+    session = data.session;
+  }
+  userId = session.user.id;
+  $('loginStatus').innerHTML = '<span class="ok">ログイン済み</span><br>あなたのID：' + userId;
+  await loadGallery();
+}
+
+$('fileInput').addEventListener('change', async (ev) => {
+  const file = ev.target.files[0];
+  if (!file || !userId) return;
+  $('uploadLog').textContent = '元ファイル：' + file.name + '（' + (file.size / 1024).toFixed(0) + ' KB, ' + (file.type || '種類不明') + '）';
+  try {
+    log('元ファイルのEXIF：' + (await hasExif(file) ? 'あり' : 'なし（または非JPEG）'));
+    const { blob, w0, h0, w, h } = await sanitize(file);
+    log('縮小：' + w0 + '×' + h0 + ' → ' + w + '×' + h);
+    log('送信ファイル：' + (blob.size / 1024).toFixed(0) + ' KB');
+    log('送信ファイルのEXIF：' + (await hasExif(blob) ? 'あり ← 要確認' : 'なし'));
+    const path = userId + '_' + Date.now() + '.jpg';
+    const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+    if (error) throw error;
+    log('アップロード成功：' + path);
+    await loadGallery();
+  } catch (e) {
+    log('エラー：' + (e.message || e));
+  }
+  ev.target.value = '';
+});
+
+async function loadGallery() {
+  const g = $('gallery');
+  g.textContent = '読み込み中…';
+  const { data: files, error } = await sb.storage.from(BUCKET).list('', {
+    limit: 100, sortBy: { column: 'created_at', order: 'desc' }
+  });
+  if (error) { g.textContent = 'エラー：' + error.message; return; }
+  const names = files.filter((f) => f.id).map((f) => f.name);
+  if (names.length === 0) { g.textContent = 'まだ写真はありません'; return; }
+  const { data: urls, error: e2 } = await sb.storage.from(BUCKET).createSignedUrls(names, 3600);
+  if (e2) { g.textContent = 'エラー：' + e2.message; return; }
+  g.textContent = names.length + '枚';
+  for (const u of urls) {
+    const img = document.createElement('img');
+    img.src = u.signedUrl;
+    img.alt = u.path;
+    g.appendChild(img);
+  }
+}
+
+$('reloadBtn').addEventListener('click', loadGallery);
+login();
+</script>
+</body>
+</html>
