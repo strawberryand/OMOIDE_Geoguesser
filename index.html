@@ -48,16 +48,52 @@ let userId = null;
 const $ = (id) => document.getElementById(id);
 const log = (msg) => { $('uploadLog').textContent += '\n' + msg; };
 
-// JPEGの先頭部分に EXIF（APP1 "Exif"）が含まれるか調べる
-async function hasExif(blob) {
-  const buf = new Uint8Array(await blob.slice(0, 65536).arrayBuffer());
-  for (let i = 0; i < buf.length - 9; i++) {
-    if (buf[i] === 0xFF && buf[i + 1] === 0xE1 &&
-        buf[i + 4] === 0x45 && buf[i + 5] === 0x78 && buf[i + 6] === 0x69 && buf[i + 7] === 0x66) {
-      return true;
+// JPEGの区切り（マーカー）を順にたどり、EXIFの有無と、その中に位置情報（GPS）があるかを調べる
+async function exifInfo(blob) {
+  const b = new Uint8Array(await blob.slice(0, 262144).arrayBuffer());
+  const r = { exif: false, gps: false };
+  if (b[0] !== 0xFF || b[1] !== 0xD8) return r;
+  let i = 2;
+  while (i + 4 <= b.length && b[i] === 0xFF) {
+    const m = b[i + 1];
+    if (m === 0xDA || m === 0xD9) break;               // 画像本体に到達
+    const len = (b[i + 2] << 8) | b[i + 3];
+    if (m === 0xE1 && b[i + 4] === 0x45 && b[i + 5] === 0x78 && b[i + 6] === 0x69 && b[i + 7] === 0x66) {
+      r.exif = true;
+      const t = i + 10;                                // TIFFヘッダの先頭
+      const le = b[t] === 0x49;
+      const u16 = (p) => le ? b[p] | (b[p + 1] << 8) : (b[p] << 8) | b[p + 1];
+      const u32 = (p) => le ? (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16) | (b[p + 3] << 24)) >>> 0
+                            : ((b[p] << 24) | (b[p + 1] << 16) | (b[p + 2] << 8) | b[p + 3]) >>> 0;
+      const ifd = t + u32(t + 4);
+      if (ifd + 2 <= b.length) {
+        const n = u16(ifd);
+        for (let k = 0; k < n && ifd + 2 + 12 * k + 2 <= b.length; k++) {
+          if (u16(ifd + 2 + 12 * k) === 0x8825) r.gps = true;   // GPS情報へのリンク
+        }
+      }
     }
+    i += 2 + len;
   }
-  return false;
+  return r;
+}
+const fmtExif = (x) => x.exif ? 'あり（位置情報：' + (x.gps ? 'あり' : 'なし') + '）' : 'なし';
+
+// 保存し直したJPEGから、EXIF/XMP(APP1)・IPTC(APP13)・コメント を取り除く
+async function stripMetadata(blob) {
+  const b = new Uint8Array(await blob.arrayBuffer());
+  if (b[0] !== 0xFF || b[1] !== 0xD8) return blob;
+  const parts = [b.subarray(0, 2)];
+  let i = 2;
+  while (i + 4 <= b.length && b[i] === 0xFF) {
+    const m = b[i + 1];
+    if (m === 0xDA) break;                             // ここから先は画像本体
+    const len = (b[i + 2] << 8) | b[i + 3];
+    if (m !== 0xE1 && m !== 0xED && m !== 0xFE) parts.push(b.subarray(i, i + 2 + len));
+    i += 2 + len;
+  }
+  parts.push(b.subarray(i));
+  return new Blob(parts, { type: 'image/jpeg' });
 }
 
 // 画像を読み込む（向きは撮影時の情報に従って補正される）
@@ -83,7 +119,8 @@ async function sanitize(file) {
   const canvas = document.createElement('canvas');
   canvas.width = w; canvas.height = h;
   canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-  const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', QUALITY));
+  const raw = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', QUALITY));
+  const blob = await stripMetadata(raw);
   return { blob, w0, h0, w, h };
 }
 
@@ -98,7 +135,8 @@ async function login() {
     session = data.session;
   }
   userId = session.user.id;
-  $('loginStatus').innerHTML = '<span class="ok">ログイン済み</span><br>あなたのID：' + userId;
+  $('loginStatus').innerHTML = '<span class="ok">ログイン済み</span><br>あなたのID：' + userId +
+    '<br>役割：' + session.user.role + '／匿名：' + session.user.is_anonymous;
   await loadGallery();
 }
 
@@ -107,11 +145,13 @@ $('fileInput').addEventListener('change', async (ev) => {
   if (!file || !userId) return;
   $('uploadLog').textContent = '元ファイル：' + file.name + '（' + (file.size / 1024).toFixed(0) + ' KB, ' + (file.type || '種類不明') + '）';
   try {
-    log('元ファイルのEXIF：' + (await hasExif(file) ? 'あり' : 'なし（または非JPEG）'));
+    log('元ファイルのEXIF：' + fmtExif(await exifInfo(file)));
     const { blob, w0, h0, w, h } = await sanitize(file);
     log('縮小：' + w0 + '×' + h0 + ' → ' + w + '×' + h);
     log('送信ファイル：' + (blob.size / 1024).toFixed(0) + ' KB');
-    log('送信ファイルのEXIF：' + (await hasExif(blob) ? 'あり ← 要確認' : 'なし'));
+    const out = await exifInfo(blob);
+    log('送信ファイルのEXIF：' + fmtExif(out) + (out.exif ? ' ← 要確認' : ''));
+    if (out.exif) throw new Error('EXIFが残っているため送信を中止しました');
     const path = userId + '_' + Date.now() + '.jpg';
     const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: false });
     if (error) throw error;
