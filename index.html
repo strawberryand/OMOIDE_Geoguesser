@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OMOIDE Geoguesser</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <style>
   :root { --fg:#222; --muted:#666; --line:#ddd; --accent:#2b6cb0; --bg2:#f6f6f6; --ok:#0a7a2f; --ng:#b00020; }
   * { box-sizing: border-box; }
@@ -44,6 +45,12 @@
   .steps li.now { color: var(--fg); font-weight: bold; } .steps li.now::after { content: ' ← いまココ'; color: var(--ng); }
   .order span { white-space: nowrap; } .order .now { font-weight: bold; text-decoration: underline; } .order .past { color: var(--muted); }
   details summary { cursor: pointer; font-weight: bold; }
+  section.minor { border-color: #eee; font-size: .8rem; color: var(--muted); padding: 8px 12px; }
+  section.minor .minor-title { font-weight: bold; margin-bottom: 2px; }
+  section.minor input, section.minor button { font-size: .85rem; padding: 3px 8px; }
+  a.btnlink { display: inline-block; font-size: .85rem; padding: 2px 8px; border: 1px solid var(--accent); border-radius: 8px;
+              color: var(--accent); text-decoration: none; margin-left: 4px; }
+  .qrbox { text-align: center; } .qrbox svg { width: min(80vw, 360px); height: auto; }
   pre.log { background: var(--bg2); padding: 6px; font-size: .8rem; white-space: pre-wrap; }
 </style>
 </head>
@@ -119,11 +126,32 @@ async function boot() {
     session = data.session;
   }
   if (!dayId) return renderCreateDay();
+  // QRコードから開いた場合：コードで自動的に同じプレイヤーとして入り、アドレス欄からコードを消す
+  if (params.get('code')) {
+    const code = params.get('code');
+    history.replaceState(null, '', location.pathname + '?day=' + dayId);
+    try { const r = await rpc('resume_day', { p_day: dayId, p_code: code }); flash(r.name + ' さんとして入りました'); } catch (e) {}
+  }
   S.me = await rpc('my_status', { p_day: dayId });
+  if (params.get('showqr')) return renderQr();
   if (!S.me) return renderJoin();
   subscribe();
   await reload();
   setInterval(() => reload(), 15000);   // 通知が届かなかったときの保険
+}
+
+// ===== QRコード表示（別タブ） =====
+function renderQr() {
+  if (!S.me) { $('app').textContent = 'このブラウザではまだ参加していません。元のタブで参加してから開いてください。'; return; }
+  const url = location.origin + location.pathname + '?day=' + dayId + '&code=' + S.me.code;
+  let svg = '';
+  try { const qr = qrcode(0, 'M'); qr.addData(url); qr.make(); svg = qr.createSvgTag({ cellSize: 8, margin: 4 }); }
+  catch (e) { svg = '<p class="ng">QRコードを作れませんでした。引き継ぎコードを手で入力してください。</p>'; }
+  $('app').innerHTML = `<section class="qrbox"><h2>${esc(S.me.name)} さんの引き継ぎ用QRコード</h2>
+    <p>スマホのカメラで読み取って開くと、<b>${esc(S.me.name)}</b> さんとして同じゲームに参加できます。</p>
+    <div>${svg}</div>
+    <p class="muted">うまく読み取れないときは、スマホで招待リンクを開き、「別の端末から入り直す」に引き継ぎコード <b>${esc(S.me.code)}</b> を入力してください。<br>
+    読み取りが終わったら、このタブは閉じて大丈夫です。</p></section>`;
 }
 
 // ===== 日付の作成・参加 =====
@@ -140,10 +168,12 @@ function renderCreateDay() {
   };
 }
 function renderJoin() {
-  $('app').innerHTML = `<section><h2>参加する</h2>
+  $('app').innerHTML = `<section><h2>はじめて参加する方</h2>
+    <p>名前を入れて「参加」を押してください。</p>
     <div class="row"><label>名前 <input type="text" id="jname" maxlength="20"></label><button id="jbtn">参加</button></div></section>
-    <section><h2>別の端末から入り直す</h2>
-    <div class="row"><label>引き継ぎコード <input type="text" id="rcode" maxlength="6" style="text-transform:uppercase"></label><button class="sub" id="rbtn">入り直す</button></div></section>`;
+    <section class="minor"><div class="minor-title">すでに別の端末で参加している方</div>
+    <div>参加済みの端末の画面上部に出ている引き継ぎコード（6文字）を入れて、「入り直す」を押してください。</div>
+    <div class="row" style="margin-top:6px"><label>引き継ぎコード <input type="text" id="rcode" maxlength="6" style="text-transform:uppercase"></label><button class="sub" id="rbtn">入り直す</button></div></section>`;
   $('jbtn').onclick = async () => {
     const name = $('jname').value.trim(); if (!name) return flash('名前を入れてください', 'e');
     await rpc('join_day', { p_day: dayId, p_name: name }); location.reload();
@@ -240,7 +270,8 @@ function renderInner() {
       ${S.day.is_test ? '<span class="pill">テスト用</span>' : ''}
       ${room ? `<span class="pill">第${room.seq}ゲーム：${PHASE_JA[room.phase]}</span>` : ''}
       ${myRp && myRp.status === 'spectator' ? '<span class="pill">観戦中</span>' : ''}</div>
-    <div class="muted">引き継ぎコード：<b>${esc(me.code)}</b>（別の端末で入るときに使います）</div></div>
+    <div class="muted">引き継ぎコード：<b>${esc(me.code)}</b>（別の端末で入るときに使います）
+      <a class="btnlink" href="?day=${esc(dayId)}&showqr=1" target="_blank" rel="noopener">QRコードで表示</a></div></div>
     <div class="muted">招待リンク：<span id="link">${esc(location.origin + location.pathname + '?day=' + dayId)}</span>
       <button class="sub" id="copyLink" style="padding:2px 8px;font-size:.85rem">コピー</button></div></section>`);
 
@@ -260,7 +291,7 @@ function renderInner() {
     add('role', `<section>あなたの役職：<span class="role ${myRole}">${ROLE_JA[myRole]}</span>
       ${myRole === 'wolf' ? `<div>相方の人狼：<b>${mates.join('、') || '（なし）'}</b></div>` : ''}
       <div class="muted">${{ villager: '今年行った場所の思い出の写真を出します（食べ物なら食べた場所）。',
-                             wolf: '特に思い出に残っていない、いつ撮ったかも分からない自分の写真を出します。地名は実際に撮った場所。',
+                             wolf: '特に思い出に残っていない、いつ撮ったかも分からない（今年より前でもOK）自分の写真を出します。地名は実際に撮った場所。',
                              fox: 'ネットから拾った、どこか適当な場所の写真を出します。' }[myRole]}</div></section>`);
   }
 
@@ -293,6 +324,7 @@ function renderInner() {
     if (amPlaying) {
       h += `<section>
         ${S.myPhoto ? `<div class="ok">提出済み：${esc(placeName(S.myPhoto.place))}（全員がそろうまで出し直せます）</div><div class="preview">${imgHtml(S.myPhoto.path)}</div>` : ''}
+        <p class="muted">位置情報は提出時に自動で削除するコードになっていますが、念のため手動で削除しておくことを推奨します。</p>
         <div class="row" style="margin-top:8px"><input type="file" id="file" accept="image/*"></div>
         <div class="preview" id="pv"></div>
         <div class="row" style="margin-top:8px">${placeSelectHtml('place', S.myPhoto && S.myPhoto.place)}<button id="submitPhoto">提出</button></div>
@@ -436,7 +468,7 @@ function rulesHtml(open) {
     <h3>役職</h3>
     <ul>
       <li><b class="role villager" style="font-size:1rem">村人</b>：今年行った場所の思い出の写真を出します。食べ物の写真なら、食べた場所でもOK。質問には正直に答えます。</li>
-      <li><b class="role wolf" style="font-size:1rem">人狼</b>（${w}人）：特に思い出に残っていない、いつ撮ったかも分からない自分の写真を出します（今年でも前でも可）。地名は実際に撮った場所。人狼同士はお互いが誰か分かります。村人のふりをして、人狼だと見抜かれないようにしましょう。</li>
+      <li><b class="role wolf" style="font-size:1rem">人狼</b>（${w}人）：特に思い出に残っていない、いつ撮ったかも分からない（今年より前でもOK）自分の写真を出します。地名は実際に撮った場所。人狼同士はお互いが誰か分かります。村人のふりをして、人狼だと見抜かれないようにしましょう。</li>
       <li><b class="role fox" style="font-size:1rem">狐</b>（${f}人）：ネットから拾った、どこか適当な場所の写真を出します。写真は浮いて見えても構いません。どの写真が自分のものか悟られないように振る舞いましょう。</li>
     </ul>
     <h3>得点</h3>
@@ -447,6 +479,14 @@ function rulesHtml(open) {
       <li>狐本人：狐の写真の投稿者を当てられなかった人数×1点</li>
     </ul>
     <p class="muted">画像検索は禁止です。得点はこの日のゲームを通して累計されます。</p>
+    <h3>スマホとPCの両方で参加するには</h3>
+    <ol>
+      <li>まず1台目（PCでもスマホでも可）で招待リンクを開き、名前を入れて参加します。</li>
+      <li>画面上部の引き継ぎコードの横にある「<b>QRコードで表示</b>」を押すと、別のタブにQRコードが出ます。</li>
+      <li>2台目のスマホのカメラでQRコードを読み取って開くと、同じプレイヤーとして参加できます。</li>
+    </ol>
+    <p>2台とも同時に操作できます。写真の提出はスマホで、質問や推理はPCで、のように使い分けられます。行き来するときに入れ直す必要はありません。</p>
+    <p class="muted">※ QRコードが読み取れないときは、2台目で招待リンクを開き、「すでに別の端末で参加している方」の欄に引き継ぎコード（6文字）を入力してください。</p>
   </details></section>`;
 }
 // いまどの段階か
