@@ -126,13 +126,18 @@ async function boot() {
     session = data.session;
   }
   if (!dayId) return renderCreateDay();
-  // QRコードから開いた場合：コードで自動的に同じプレイヤーとして入り、アドレス欄からコードを消す
-  if (params.get('code')) {
-    const code = params.get('code');
-    history.replaceState(null, '', location.pathname + '?day=' + dayId);
-    try { const r = await rpc('resume_day', { p_day: dayId, p_code: code }); flash(r.name + ' さんとして入りました'); } catch (e) {}
-  }
   S.me = await rpc('my_status', { p_day: dayId });
+  // QRコードから開いた場合：期限付きの合言葉で同じプレイヤーとして入る。
+  // 合言葉はURLに残す（コードスキャナーの簡易表示から「Safariで開く」で移ったときにも使えるように。10分で無効になる）
+  const tok = params.get('t');
+  if (tok) {
+    if (S.me) {
+      history.replaceState(null, '', location.pathname + '?day=' + dayId);   // 入り済みなら合言葉は不要なので消す
+    } else {
+      try { const r = await rpc('resume_by_token', { p_day: dayId, p_token: tok }); flash(r.name + ' さんとして入りました'); } catch (e) {}
+      S.me = await rpc('my_status', { p_day: dayId });
+    }
+  }
   if (params.get('showqr')) return renderQr();
   if (!S.me) return renderJoin();
   subscribe();
@@ -141,17 +146,30 @@ async function boot() {
 }
 
 // ===== QRコード表示（別タブ） =====
-function renderQr() {
+async function renderQr() {
   if (!S.me) { $('app').textContent = 'このブラウザではまだ参加していません。元のタブで参加してから開いてください。'; return; }
-  const url = location.origin + location.pathname + '?day=' + dayId + '&code=' + S.me.code;
+  let tk;
+  try { tk = await rpc('create_handover_token', { p_day: dayId }); } catch (e) { $('app').textContent = 'QRコードを作れませんでした。'; return; }
+  const url = location.origin + location.pathname + '?day=' + dayId + '&t=' + tk.token;
+  // 端末の時計がずれていても正しく数えられるよう、期限は「作ってから10分」をこの端末の時計で数える（実際の期限はサーバー側で判定）
+  const exp = new Date(Date.now() + 10 * 60 * 1000);
+  const hhmm = exp.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
   let svg = '';
   try { const qr = qrcode(0, 'M'); qr.addData(url); qr.make(); svg = qr.createSvgTag({ cellSize: 8, margin: 4 }); }
   catch (e) { svg = '<p class="ng">QRコードを作れませんでした。引き継ぎコードを手で入力してください。</p>'; }
   $('app').innerHTML = `<section class="qrbox"><h2>${esc(S.me.name)} さんの引き継ぎ用QRコード</h2>
     <p>スマホのカメラで読み取って開くと、<b>${esc(S.me.name)}</b> さんとして同じゲームに参加できます。</p>
-    <div>${svg}</div>
-    <p class="muted">うまく読み取れないときは、スマホで招待リンクを開き、「別の端末から入り直す」に引き継ぎコード <b>${esc(S.me.code)}</b> を入力してください。<br>
+    <div id="qrimg">${svg}</div>
+    <p id="qrexp">このQRコードは <b>${hhmm}</b> まで（10分間）有効です。</p>
+    <p><button class="sub" id="qrnew">新しいQRコードを作る</button></p>
+    <p class="muted">うまく読み取れないときは、スマホで招待リンクを開き、「すでに別の端末で参加している方」の欄に引き継ぎコード <b>${esc(S.me.code)}</b> を入力してください。<br>
     読み取りが終わったら、このタブは閉じて大丈夫です。</p></section>`;
+  $('qrnew').onclick = () => renderQr();
+  clearTimeout(window._qrTimer);
+  window._qrTimer = setTimeout(() => {
+    $('qrimg').innerHTML = '<p class="ng">有効期限が切れました。</p>';
+    $('qrexp').textContent = '「新しいQRコードを作る」を押してください。';
+  }, Math.max(0, exp - Date.now()));
 }
 
 // ===== 日付の作成・参加 =====
