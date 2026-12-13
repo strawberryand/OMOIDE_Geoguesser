@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>思い出の地はどこ？</title>
+<title>OMOIDE Geoguesser</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
   :root { --fg:#222; --muted:#666; --line:#ddd; --accent:#2b6cb0; --bg2:#f6f6f6; --ok:#0a7a2f; --ng:#b00020; }
@@ -40,12 +40,16 @@
   #msg div { padding: 8px 12px; border-radius: 8px; margin-bottom: 8px; }
   #msg .e { background: #fde8e8; color: var(--ng); } #msg .i { background: #e6f0fb; color: #1a4b80; }
   .preview img { max-width: 240px; border-radius: 6px; display: block; margin-top: 6px; }
+  .steps { margin: 0; padding-left: 1.4em; } .steps li { color: var(--muted); }
+  .steps li.now { color: var(--fg); font-weight: bold; } .steps li.now::after { content: ' ← いまココ'; color: var(--ng); }
+  .order span { white-space: nowrap; } .order .now { font-weight: bold; text-decoration: underline; } .order .past { color: var(--muted); }
+  details summary { cursor: pointer; font-weight: bold; }
   pre.log { background: var(--bg2); padding: 6px; font-size: .8rem; white-space: pre-wrap; }
 </style>
 </head>
 <body>
 <div id="msg"></div>
-<h1>思い出の地はどこ？</h1>
+<h1>OMOIDE Geoguesser</h1>
 <div id="app">読み込み中…</div>
 
 <script>
@@ -242,9 +246,12 @@ function renderInner() {
 
   if (!room) {
     add('noroom', `<section>${isHost ? '<button id="newRoom">最初のゲームを作る</button>' : 'ホストがゲームを作るのを待っています…'}</section>`);
+    add('rules', rulesHtml(true));
     add('day', dayScoresHtml());
     commit(parts); bindCommon(); return;
   }
+
+  add('steps', stepsHtml(room.phase));
 
   // 役職（提出以降）
   const myRole = (S.roles.find((r) => r.person_id === me.person_id) || {}).role;
@@ -274,6 +281,7 @@ function renderInner() {
       h += `<p class="muted">このゲームには参加していません。</p><button id="rejoin">このゲームに参加する</button>`;
     }
     h += `</section>`; cut('lobby');
+    add('rules', rulesHtml(true));
   }
 
   // ----- 提出 -----
@@ -291,6 +299,7 @@ function renderInner() {
         <pre class="log" id="plog" hidden></pre></section>`;
       cut('submit-form');
     }
+    add('rules', rulesHtml(true));
   }
 
   // ----- カード（質問・推理・結果） -----
@@ -311,7 +320,8 @@ function renderInner() {
     const qi = room.current_q, asker = playing.find((p) => p.q_order === qi);
     const cur = S.questions.find((q) => q.idx === qi);
     const myAns = S.answers.find((a) => a.idx === qi && a.person_id === me.person_id);
-    h += `<section><h2>質問 ${qi} / ${playing.length}：${esc(nameOf(asker && asker.person_id))} さんの番</h2>`;
+    h += `<section><h2>質問 ${qi} / ${playing.length}：${esc(nameOf(asker && asker.person_id))} さんの番</h2>
+      <p class="order">質問の順番：${playing.map((p) => `<span class="${p.q_order === qi ? 'now' : (p.q_order < qi ? 'past' : '')}">${p.q_order}. ${esc(nameOf(p.person_id))}${p.q_order === qi ? '（いま）' : ''}</span>`).join(' → ')}</p>`;
     if (!cur) {
       if (asker && asker.person_id === me.person_id) {
         h += `<textarea id="qbody" rows="2" maxlength="200" placeholder="例：いつ行きましたか？／東京より北ですか？"></textarea>
@@ -346,12 +356,27 @@ function renderInner() {
     if (amPlaying && myRp.guess_state === 'pending') {
       const others = playing.filter((p) => p.person_id !== me.person_id);
       const optP = others.map((p) => `<option value="${p.person_id}">${esc(nameOf(p.person_id))}</option>`).join('');
-      h += `<div class="scroll" style="margin-top:8px"><table><tr><th>写真</th><th>投稿者</th><th>地名</th></tr>
-        ${S.cards.filter((c) => !(S.myPhoto && S.myPhoto.path === c.path)).map((c) => `<tr><td><b>${esc(c.label)}</b></td>
+      const mates = S.roles.filter((r) => r.role === 'wolf' && r.person_id !== me.person_id).map((r) => esc(nameOf(r.person_id)));
+      h += `<p>質問への回答をヒントに、次の3つを推理してください。</p>
+        <ol>
+          <li><b>各写真の投稿者</b>：その写真を出したのは誰か。投稿者は1人1枚なので、同じ人を2回選ぶことはできません。</li>
+          <li><b>各写真の地名</b>：その写真の場所の都道府県（海外なら国）。</li>
+          <li><b>人狼と狐</b>：役職が人狼の人（${room.wolf_count}人）と狐の人（${room.fox_count}人）は誰か。</li>
+        </ol>
+        <p class="muted">自分の写真と、自分自身の役職については、答えが分かっているので記入済みです。すべての欄を選ぶと提出できます。</p>
+        <div class="scroll" style="margin-top:8px"><table><tr><th>写真</th><th>投稿者</th><th>地名</th></tr>
+        ${S.cards.map((c) => (S.myPhoto && S.myPhoto.path === c.path)
+          ? `<tr><td><b>${esc(c.label)}</b></td><td>${esc(me.name)}（あなた）</td><td>${esc(placeName(S.myPhoto.place))}</td></tr>`
+          : `<tr><td><b>${esc(c.label)}</b></td>
           <td><select id="go_${c.label}"><option value="">（選ぶ）</option>${optP}</select></td>
           <td>${placeSelectHtml('gp_' + c.label, '')}</td></tr>`).join('')}</table></div>
-        <p><b>人狼</b>（${room.wolf_count}人まで）：${others.map((p) => `<label class="pill"><input type="checkbox" class="gw" value="${p.person_id}"> ${esc(nameOf(p.person_id))}</label>`).join('')}</p>
-        ${room.fox_count > 0 ? `<p><b>狐</b>：<select id="gf"><option value="">（選ぶ）</option>${optP}</select></p>` : ''}
+        ${myRole === 'wolf'
+          ? `<p><b>人狼</b>：あなた${mates.length ? '・' + mates.join('・') + '（相方）' : ''}（記入済み）</p>`
+          : `<p><b>人狼</b>（${room.wolf_count}人選ぶ）：${others.map((p) => `<label class="pill"><input type="checkbox" class="gw" value="${p.person_id}"> ${esc(nameOf(p.person_id))}</label>`).join('')}</p>`}
+        ${room.fox_count > 0 ? (myRole === 'fox'
+          ? `<p><b>狐</b>：あなた（記入済み）</p>`
+          : `<p><b>狐</b>：<select id="gf"><option value="">（選ぶ）</option>${optP}</select></p>`) : ''}
+        <p class="ng" id="gerr"></p>
         <p><button id="submitGuess">推理を提出</button></p>`;
     } else if (amPlaying) h += `<p class="ok">提出済みです。全員そろうと結果発表です。</p>`;
     else h += `<p class="muted">観戦中です。</p>`;
@@ -396,6 +421,39 @@ function commit(parts) {
     prev = el;
   }
 }
+// ルール説明（待ち時間に読めるように）
+function rulesHtml(open) {
+  const w = S.room ? S.room.wolf_count : 2, f = S.room ? S.room.fox_count : 1;
+  return `<section><details${open ? ' open' : ''}><summary>ルール説明</summary>
+    <h3>ゲームの流れ</h3>
+    <ol class="steps" style="color:var(--fg)">
+      <li style="color:var(--fg)">役職（村人・人狼・狐）がこっそり配られます。</li>
+      <li style="color:var(--fg)">役職に応じた写真を1枚と、その場所の地名（国内は都道府県、海外は国名）を提出します。</li>
+      <li style="color:var(--fg)">全員の写真がシャッフルされ、A・B・C…の記号付きで公開されます（誰の写真かは伏せられます）。</li>
+      <li style="color:var(--fg)">1人ずつ順番に、全員へ質問をします（例：「いつ行きましたか？」「東京より北ですか？」）。質問者も含めて全員が<b>自分の写真について</b>答え、回答は全員そろってから名前付きで一斉に公開されます。</li>
+      <li style="color:var(--fg)">質問が一巡したら推理タイム。各写真の投稿者と地名、そして人狼と狐が誰かを答えます。</li>
+    </ol>
+    <h3>役職</h3>
+    <ul>
+      <li><b class="role villager" style="font-size:1rem">村人</b>：今年行った場所の思い出の写真を出します。食べ物の写真なら、食べた場所でもOK。質問には正直に答えます。</li>
+      <li><b class="role wolf" style="font-size:1rem">人狼</b>（${w}人）：特に思い出に残っていない、いつ撮ったかも分からない自分の写真を出します（今年でも前でも可）。地名は実際に撮った場所。人狼同士はお互いが誰か分かります。村人のふりをして、人狼だと見抜かれないようにしましょう。</li>
+      <li><b class="role fox" style="font-size:1rem">狐</b>（${f}人）：ネットから拾った、どこか適当な場所の写真を出します。写真は浮いて見えても構いません。どの写真が自分のものか悟られないように振る舞いましょう。</li>
+    </ul>
+    <h3>得点</h3>
+    <ul>
+      <li>写真の投稿者を当てる：1枚につき1点／地名を当てる：1枚につき1点</li>
+      <li>人狼を当てる：1人につき3点／狐を当てる：3点</li>
+      <li>人狼本人：自分を人狼だと当てられなかった人数×1点</li>
+      <li>狐本人：狐の写真の投稿者を当てられなかった人数×1点</li>
+    </ul>
+    <p class="muted">画像検索は禁止です。得点はこの日のゲームを通して累計されます。</p>
+  </details></section>`;
+}
+// いまどの段階か
+function stepsHtml(phase) {
+  const order = ['lobby', 'submit', 'question', 'guess', 'result'];
+  return `<section><h2>ゲームの進み具合</h2><ol class="steps">${order.map((k) => `<li class="${k === phase ? 'now' : ''}">${PHASE_JA[k]}</li>`).join('')}</ol></section>`;
+}
 function dayScoresHtml() {
   if (!S.dayScores || !S.dayScores.length) return '';
   return `<section><h2>この日の累計</h2><table><tr><th>順位</th><th>名前</th><th>ゲーム数</th><th>累計</th></tr>
@@ -433,14 +491,30 @@ function bindPhase() {
   on('submitPhoto', submitPhoto);
 }
 
+// 推理の入力チェック（問題があれば文言の一覧を返す）
+function guessProblems(cards, wolves, fox, wolfBoxes) {
+  const errs = [];
+  const blankO = cards.filter((c) => !c.owner).map((c) => c.label);
+  const blankP = cards.filter((c) => !c.place).map((c) => c.label);
+  if (blankO.length) errs.push(`投稿者が未選択です：${blankO.join('・')}`);
+  if (blankP.length) errs.push(`地名が未選択です：${blankP.join('・')}`);
+  const seen = {};
+  cards.filter((c) => c.owner).forEach((c) => { (seen[c.owner] = seen[c.owner] || []).push(c.label); });
+  Object.entries(seen).filter(([, l]) => l.length > 1)
+    .forEach(([pid, l]) => errs.push(`${nameOf(pid)} さんが ${l.join('・')} で重複しています（投稿者は1人1枚）`));
+  if (wolfBoxes && wolves.length !== S.room.wolf_count) errs.push(`人狼は${S.room.wolf_count}人選んでください（いま${wolves.length}人）`);
+  if ($('gf') && !fox) errs.push('狐が未選択です');
+  if (fox && wolves.includes(fox)) errs.push(`${nameOf(fox)} さんが人狼と狐の両方に選ばれています`);
+  return errs;
+}
 async function submitGuess() {
   const cards = S.cards.filter((c) => $('go_' + c.label)).map((c) => ({
     label: c.label, owner: $('go_' + c.label).value || null, place: $('gp_' + c.label).value || null }));
   const wolves = [...document.querySelectorAll('.gw:checked')].map((x) => x.value);
-  if (wolves.length > S.room.wolf_count) return flash(`人狼は${S.room.wolf_count}人まで選べます`, 'e');
   const fox = $('gf') ? ($('gf').value || null) : null;
-  const blanks = cards.filter((c) => !c.owner || !c.place).length;
-  if (blanks && !confirm(`未選択の欄が${blanks}枚分あります。このまま提出しますか？`)) return;
+  const errs = guessProblems(cards, wolves, fox, document.querySelectorAll('.gw').length > 0);
+  $('gerr').innerHTML = errs.map((e) => '※ ' + esc(e)).join('<br>');
+  if (errs.length) return flash('未選択または重複している欄があります', 'e');
   await rpc('submit_guesses', { p_room: S.room.id, p_cards: cards, p_wolves: wolves, p_fox: fox });
   await reload();
 }
