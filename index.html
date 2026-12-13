@@ -85,7 +85,10 @@
   .rv-host { font-size:.8rem; padding:3px 10px; }
   .rv-title { font-size:1.6rem; margin:10px 0 18px; }
   .rv-target { margin:0 auto 16px; max-width:420px; padding:12px; background:var(--sheet); border:1px solid var(--line); border-radius:6px; }
-  .rv-name { font-size:1.8rem; font-weight:bold; }   /* お知らせ表示もテーマの色に */
+  .rv-name { font-size:1.8rem; font-weight:bold; }
+  .rv-sub { font-weight:bold; margin-bottom:6px; }
+  .rv-votes { width:auto; margin:0 auto; font-size:1.1rem; } .rv-votes td { border:none; padding:2px 14px; }
+  .rv-votes td:first-child { text-align:right; } .rv-votes td:last-child { text-align:left; }   /* お知らせ表示もテーマの色に */
 </style>
 </head>
 <body>
@@ -534,11 +537,20 @@ function revealHtml() {
     if (mine) {
       h += `<div class="rv-lead"><p>被写体について、思い出を自由に語ってください。</p>
         ${myRole === 'wolf' || myRole === 'fox' ? '<p class="muted">役職はこの後で発表されます。まだ明かさずに語ってください（作り話でもOK）。</p>' : ''}
-        <button id="revNext">語り終わったら、${rv.step + 1 < S.cards.length ? '次の写真へ' : (rv.step + 1 < rv.total ? '人狼・狐の発表へ' : '得点集計へ')}</button></div>`;
+        <button id="revNext">語り終わったら、${rv.step + 1 < S.cards.length ? '次の写真へ' : (rv.step + 1 < rv.total ? '投票の集計へ' : '得点集計へ')}</button></div>`;
     } else {
       h += `<p class="rv-wait">${esc(rv.owner_name)} さんが、被写体について、思い出を語っています</p>`;
       if (isHost) h += `<p><button class="sub rv-host" id="revNext">次へ（ホスト）</button></p>`;
     }
+  } else if (rv.kind === 'tally') {
+    const list = (a) => (a && a.length)
+      ? `<table class="rv-votes">${a.map((v) => `<tr><td>${esc(v.name)}</td><td><b>${v.count}</b> 票</td></tr>`).join('')}</table>`
+      : '<p class="muted">（投票なし）</p>';
+    h += `<h2 class="rv-title">投票の集計</h2>
+      <div class="rv-target"><div class="rv-sub">人狼として投票された人</div>${list(rv.wolf_votes)}</div>
+      <div class="rv-target"><div class="rv-sub">狐として投票された人</div>${list(rv.fox_votes)}</div>
+      <p class="muted">推理を提出した ${rv.voters} 人の投票です。</p>`;
+    if (isHost) h += `<p><button id="revNext">次へ（人狼の発表）</button></p>`;
   } else {
     const title = rv.kind === 'wolf' ? '人狼' : '狐';
     h += `<h2 class="rv-title">${title}は……</h2>
