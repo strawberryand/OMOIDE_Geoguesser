@@ -71,7 +71,21 @@
   .card.mine { outline:3px solid var(--accent); outline-offset:2px; }
   .pill { background:var(--chip); } .pill.done { background:var(--done); color:var(--ok); }
   th { background:var(--chip); }
-  #msg .i { background:var(--chip); color:var(--accent); }   /* お知らせ表示もテーマの色に */
+  #msg .i { background:var(--chip); color:var(--accent); }
+  .rv { text-align:center; padding-top:8px; }
+  .rv-step { color:var(--muted); font-size:.85rem; margin-bottom:14px; }
+  .rv-card { max-width:520px; margin:12px auto 18px; }
+  .rv-card img { aspect-ratio:auto; max-height:60vh; } .rv-card .ph { aspect-ratio:4 / 3; }
+  .rv-card .lab { font-size:1.6rem; }
+  .rv-ans { font-size:1.3rem; line-height:1.9; margin-bottom:12px; }
+  .rv-hit { max-width:520px; margin:0 auto 18px; font-size:.95rem; } .rv-hit th { width:10em; }
+  .rv-lead { max-width:520px; margin:0 auto; padding:14px; border:2px solid var(--accent); border-radius:8px; background:var(--sheet); }
+  .rv-lead p:first-child { font-size:1.15rem; font-weight:bold; margin-top:0; }
+  .rv-wait { font-size:1.1rem; color:var(--accent); }
+  .rv-host { font-size:.8rem; padding:3px 10px; }
+  .rv-title { font-size:1.6rem; margin:10px 0 18px; }
+  .rv-target { margin:0 auto 16px; max-width:420px; padding:12px; background:var(--sheet); border:1px solid var(--line); border-radius:6px; }
+  .rv-name { font-size:1.8rem; font-weight:bold; }   /* お知らせ表示もテーマの色に */
 </style>
 </head>
 <body>
@@ -108,7 +122,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ROLE_JA = { villager: '村人', wolf: '人狼', fox: '狐' };
-const PHASE_JA = { lobby: '待機中', submit: '写真の提出', question: '質問タイム', guess: '推理タイム', result: '結果発表' };
+const PHASE_JA = { lobby: '待機中', submit: '写真の提出', question: '質問タイム', guess: '推理タイム', reveal: '答え合わせ', result: '得点集計' };
 function flash(text, kind = 'i') {
   const d = document.createElement('div'); d.className = kind; d.textContent = text;
   $('msg').appendChild(d); setTimeout(() => d.remove(), kind === 'e' ? 8000 : 3500);
@@ -253,6 +267,7 @@ async function reload() {
       S.cards = await sel(sb.from('photo_cards').select('*').eq('room_id', rid).order('label'));
       S.questions = await sel(sb.from('questions').select('*').eq('room_id', rid).order('idx'));
       S.answers = await sel(sb.from('answers').select('*').eq('room_id', rid));
+      S.reveal = S.room.phase === 'reveal' ? await rpc('reveal_info', { p_room: rid }) : null;
       if (S.room.phase === 'result') {
         S.photos = await sel(sb.from('photos').select('*').eq('room_id', rid));
         S.scores = await rpc('room_scores', { p_room: rid });
@@ -301,6 +316,16 @@ function renderInner() {
   const amPlaying = myRp && myRp.status === 'playing';
   const parts = []; const add = (key, html) => parts.push([key, html]);
   let h = ''; const cut = (key) => { if (h) add(key, h); h = ''; };
+
+  // 答え合わせ：ルール・招待リンクなどは出さず、写真と答えだけの画面にする
+  if (room && room.phase === 'reveal') {
+    if (!S.reveal) {   // 段階が切り替わる瞬間の読み込みのずれ：通常画面を一瞬出さず、すぐ読み直す
+      add('reveal', '<div class="rv"><p class="muted">読み込み中…</p></div>');
+      commit(parts); scheduleReload(); return;
+    }
+    add('reveal', revealHtml());
+    commit(parts); bindPhase(); return;
+  }
 
   // ヘッダー
   add('header', `<section><div class="row" style="justify-content:space-between">
@@ -491,6 +516,39 @@ function commit(parts) {
     prev = el;
   }
 }
+// 答え合わせ（今の段階の分だけ）
+function revealHtml() {
+  const rv = S.reveal, me = S.me, isHost = me.is_host;
+  const names = (a) => (a && a.length) ? a.map(esc).join('、') : '（なし）';
+  let h = `<div class="rv"><div class="rv-step">答え合わせ ${rv.step + 1} / ${rv.total}</div>`;
+  if (rv.kind === 'photo') {
+    const mine = rv.owner_id === me.person_id;
+    const myRole = (S.roles.find((r) => r.person_id === me.person_id) || {}).role;
+    h += `<div class="rv-card card"><div class="lab">${esc(rv.label)}</div>${imgHtml(rv.path)}</div>
+      <div class="rv-ans">
+        <div>持ち主：<b>${esc(rv.owner_name)}</b> さん</div>
+        <div>場所：<b>${esc(placeName(rv.place))}</b></div>
+      </div>
+      <table class="rv-hit"><tr><th>持ち主を当てた人</th><td>${names(rv.owner_correct)}</td></tr>
+        <tr><th>場所を当てた人</th><td>${names(rv.place_correct)}</td></tr></table>`;
+    if (mine) {
+      h += `<div class="rv-lead"><p>被写体について、思い出を自由に語ってください。</p>
+        ${myRole === 'wolf' || myRole === 'fox' ? '<p class="muted">役職はこの後で発表されます。まだ明かさずに語ってください（作り話でもOK）。</p>' : ''}
+        <button id="revNext">語り終わったら、${rv.step + 1 < S.cards.length ? '次の写真へ' : (rv.step + 1 < rv.total ? '人狼・狐の発表へ' : '得点集計へ')}</button></div>`;
+    } else {
+      h += `<p class="rv-wait">${esc(rv.owner_name)} さんが、被写体について、思い出を語っています</p>`;
+      if (isHost) h += `<p><button class="sub rv-host" id="revNext">次へ（ホスト）</button></p>`;
+    }
+  } else {
+    const title = rv.kind === 'wolf' ? '人狼' : '狐';
+    h += `<h2 class="rv-title">${title}は……</h2>
+      ${rv.targets.map((t) => `<div class="rv-target"><div class="rv-name role ${rv.kind}">${esc(t.name)}</div>
+        <div>当てた人：${names(t.by)}</div></div>`).join('')}`;
+    if (isHost) h += `<p><button id="revNext">${rv.kind === 'wolf' && rv.step + 1 < rv.total ? '次へ（狐の発表）' : '得点集計へ'}</button></p>`;
+  }
+  return h + '</div>';
+}
+
 // ルール説明（待ち時間に読めるように）
 function rulesHtml(open) {
   const w = S.room ? S.room.wolf_count : 2, f = S.room ? S.room.fox_count : 1;
@@ -529,7 +587,7 @@ function rulesHtml(open) {
 }
 // いまどの段階か
 function stepsHtml(phase) {
-  const order = ['lobby', 'submit', 'question', 'guess', 'result'];
+  const order = ['lobby', 'submit', 'question', 'guess', 'reveal', 'result'];
   return `<section><h2>ゲームの進み具合</h2><ol class="steps">${order.map((k) => `<li class="${k === phase ? 'now' : ''}">${PHASE_JA[k]}</li>`).join('')}</ol></section>`;
 }
 function dayScoresHtml() {
@@ -565,6 +623,7 @@ function bindPhase() {
     await rpc('post_answer', { p_room: rid, p_body: b }); $('abody').value = ''; await reload();
   });
   on('submitGuess', submitGuess);
+  on('revNext', async () => { await rpc('reveal_next', { p_room: rid }); await reload(); });
   if ($('file')) $('file').onchange = previewPhoto;
   on('submitPhoto', submitPhoto);
 }
