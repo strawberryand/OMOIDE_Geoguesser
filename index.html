@@ -72,6 +72,18 @@
   .pill { background:var(--chip); } .pill.done { background:var(--done); color:var(--ok); }
   th { background:var(--chip); }
   #msg .i { background:var(--chip); color:var(--accent); }
+  .podium { display:flex; justify-content:center; align-items:flex-end; gap:12px; flex-wrap:wrap; margin:8px 0 16px; }
+  .pod { text-align:center; background:var(--sheet); border:1px solid var(--line); border-radius:6px; padding:10px 14px; min-width:130px; }
+  .pod-1 { border:2px solid var(--pin); padding:16px 20px; } .pod-1 .pod-name { font-size:1.5rem; }
+  .pod-rank { font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif CJK JP",serif; font-weight:bold; color:var(--accent); }
+  .pod-name { font-size:1.2rem; font-weight:bold; } .pod-pt { font-size:1.1rem; }
+  .score-tbl td, .score-tbl th { text-align:center; white-space:nowrap; }   /* スマホでは横にスクロール */
+  .titles { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:10px; }
+  .title-card { background:var(--sheet); border:1px solid var(--line); border-radius:6px; padding:10px 12px; text-align:center; }
+  .title-name { font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif CJK JP",serif; font-weight:bold; font-size:1.15rem; color:var(--accent); }
+  .title-who { font-size:1.15rem; font-weight:bold; margin-top:4px; }
+  .mv { font-size:.85rem; color:var(--muted); } .mv.up { color:var(--ok); } .mv.down { color:var(--ng); } .mv.new { color:var(--accent); }
+  .cards.small { grid-template-columns:repeat(auto-fill, minmax(110px, 1fr)); gap:12px; } .cards.small .body { font-size:.8rem; }
   .rv { text-align:center; padding-top:8px; }
   .rv-step { color:var(--muted); font-size:.85rem; margin-bottom:14px; }
   .rv-card { max-width:520px; margin:12px auto 18px; }
@@ -400,8 +412,10 @@ function renderInner() {
     add('rules', rulesHtml(true));
   }
 
-  // ----- カード（質問・推理・結果） -----
+  // ----- カード（質問・推理。得点集計では下の方に小さく出す） -----
   if (['question', 'guess', 'result'].includes(room.phase)) {
+    if (room.phase === 'result') h += '';   // 得点集計では後で出す
+    else {
     const ownerByPath = Object.fromEntries(S.photos.map((p) => [p.path, p]));
     h += `<section><h2>写真</h2><div class="cards">${S.cards.map((c) => {
       const mine = S.myPhoto && S.myPhoto.path === c.path;
@@ -411,6 +425,7 @@ function renderInner() {
         : (mine ? `<div class="body muted">あなたの写真</div>` : '');
       return `<div class="card ${mine ? 'mine' : ''}"><div class="lab">${esc(c.label)}</div>${imgHtml(c.path)}${extra}</div>`;
     }).join('')}</div></section>`; cut('cards');
+    }
   }
 
   // ----- 質問 -----
@@ -437,12 +452,11 @@ function renderInner() {
   }
 
   // ----- 質問と回答の表 -----
-  if (['question', 'guess', 'result'].includes(room.phase) && S.questions.some((q) => q.revealed)) {
-    h += `<section><h2>これまでの質問と回答</h2><div class="scroll"><table><tr><th>質問</th>${playing.map((p) => `<th>${esc(nameOf(p.person_id))}</th>`).join('')}</tr>
+  const qaHtml = () => `<section><h2>これまでの質問と回答</h2><div class="scroll"><table><tr><th>質問</th>${playing.map((p) => `<th>${esc(nameOf(p.person_id))}</th>`).join('')}</tr>
       ${S.questions.filter((q) => q.revealed).map((q) => `<tr><td><span class="muted">${esc(nameOf(q.asker))}</span><br>${esc(q.body)}</td>
         ${playing.map((p) => `<td>${esc((S.answers.find((a) => a.idx === q.idx && a.person_id === p.person_id) || {}).body || '')}</td>`).join('')}</tr>`).join('')}
-      </table></div></section>`; cut('qa');
-  }
+      </table></div></section>`;
+  if (['question', 'guess'].includes(room.phase) && S.questions.some((q) => q.revealed)) { h += qaHtml(); cut('qa'); }
 
   // ----- 推理 -----
   if (room.phase === 'guess') {
@@ -481,15 +495,19 @@ function renderInner() {
     h += `</section>`; cut('guess-form');
   }
 
-  // ----- 結果 -----
+  // ----- 得点集計 -----
   if (room.phase === 'result') {
-    h += `<section><h2>第${room.seq}ゲームの得点</h2><div class="scroll"><table>
-      <tr><th>名前</th><th>役職</th><th>投稿者</th><th>地名</th><th>人狼当て</th><th>狐当て</th><th>役職ボーナス</th><th>合計</th></tr>
-      ${S.scores.map((s) => `<tr><td>${esc(s.name)}</td><td>${ROLE_JA[s.role] || ''}</td><td>${s.owner_pts}</td><td>${s.place_pts}</td>
-        <td>${s.wolf_pts}</td><td>${s.fox_pts}</td><td>${s.bonus_pts}</td><td><b>${s.total}</b></td></tr>`).join('')}
-      </table></div>${isHost ? '<p><button id="newRoom">次のゲームを作る</button></p>' : ''}</section>`; cut('result');
-  }
-  h += dayScoresHtml(); cut('day');
+    add('result', resultRankHtml(room));
+    add('titles', titlesHtml());
+    add('day', dayRankHtml());
+    if (isHost) add('next', '<section><button id="newRoom">次のゲームを作る</button></section>');
+    const ownerByPath = Object.fromEntries(S.photos.map((p) => [p.path, p]));
+    add('cards', `<section><h2>今回の写真</h2><div class="cards small">${S.cards.map((c) => {
+      const ph = ownerByPath[c.path];
+      return `<div class="card"><div class="lab">${esc(c.label)}</div>${imgHtml(c.path)}${ph ? `<div class="body"><b>${esc(nameOf(ph.person_id))}</b>（${ROLE_JA[(S.roles.find((r) => r.person_id === ph.person_id) || {}).role] || ''}）<br>${esc(placeName(ph.place))}</div>` : ''}</div>`;
+    }).join('')}</div></section>`);
+    if (S.questions.some((q) => q.revealed)) add('qa', qaHtml());
+  } else { h += dayScoresHtml(); cut('day'); }
 
   // ----- ホスト操作 -----
   if (isHost && ['submit', 'question', 'guess'].includes(room.phase)) {
@@ -601,6 +619,60 @@ function rulesHtml(open) {
 function stepsHtml(phase) {
   const order = ['lobby', 'submit', 'question', 'guess', 'reveal', 'result'];
   return `<section><h2>ゲームの進み具合</h2><ol class="steps">${order.map((k) => `<li class="${k === phase ? 'now' : ''}">${PHASE_JA[k]}</li>`).join('')}</ol></section>`;
+}
+// 同点は同じ順位（1位, 1位, 3位 …）
+function withRank(list, key) {
+  return [...list].sort((a, b) => b[key] - a[key] || String(a.name).localeCompare(String(b.name), 'ja'))
+    .map((x, _, arr) => ({ ...x, rank: 1 + arr.filter((y) => y[key] > x[key]).length }));
+}
+// このゲームの順位（1〜3位は大きく）
+function resultRankHtml(room) {
+  const list = withRank(S.scores, 'total');
+  const top = list.filter((s) => s.rank <= 3);
+  return `<section><h2>第${room.seq}ゲームの順位</h2>
+    <div class="podium">${top.map((s) => `<div class="pod pod-${s.rank}"><div class="pod-rank">${s.rank}位</div>
+      <div class="pod-name">${esc(s.name)}</div><div class="pod-pt"><b>${s.total}</b> 点</div>
+      <div class="muted">${ROLE_JA[s.role] || ''}</div></div>`).join('')}</div>
+    <div class="scroll"><table class="score-tbl"><tr><th>順位</th><th>名前</th><th>役職</th><th>合計</th><th>持ち主</th><th>場所</th><th>人狼当て</th><th>狐当て</th><th>役職ボーナス</th></tr>
+      ${list.map((s) => `<tr><td>${s.rank}位</td><td>${esc(s.name)}</td><td>${ROLE_JA[s.role] || ''}</td><td><b>${s.total}</b></td>
+        <td>${s.owner_pts}</td><td>${s.place_pts}</td><td>${s.wolf_pts}</td><td>${s.fox_pts}</td><td>${s.bonus_pts}</td></tr>`).join('')}
+    </table></div></section>`;
+}
+// 称号（同点は全員、0なら該当なし）
+function titlesHtml() {
+  const sc = S.scores;
+  const best = (arr, val) => {
+    const m = Math.max(0, ...arr.map(val));
+    return m > 0 ? { names: arr.filter((x) => val(x) === m).map((x) => x.name), m } : null;
+  };
+  const items = [
+    ['名探偵', '持ち主を一番多く当てた人', best(sc, (x) => x.owner_pts), (m) => `${m}枚的中`],
+    ['地理マスター', '場所を一番多く当てた人', best(sc, (x) => x.place_pts), (m) => `${m}枚的中`],
+    ['村人MVP', '村人で、最も人狼と狐を当てた人', best(sc.filter((x) => x.role === 'villager'), (x) => (x.wolf_pts + x.fox_pts) / 3), (m) => `${m}人的中`],
+    ['人外MVP', '人狼か狐で、一番見抜かれなかった人', best(sc.filter((x) => x.role === 'wolf' || x.role === 'fox'), (x) => x.bonus_pts), (m) => `${m}人に見抜かれず`],
+  ];
+  return `<section><h2>称号</h2><div class="titles">${items.map(([t, d, b, f]) => `<div class="title-card">
+    <div class="title-name">${t}</div><div class="muted">${d}</div>
+    <div class="title-who">${b ? b.names.map(esc).join('、') : '<span class="muted">該当なし</span>'}</div>
+    ${b ? `<div class="muted">${f(b.m)}</div>` : ''}</div>`).join('')}</div></section>`;
+}
+// この日の累計（前のゲームからの順位の上下つき）
+function dayRankHtml() {
+  if (!S.dayScores || !S.dayScores.length) return '';
+  const thisGame = Object.fromEntries(S.scores.map((s) => [s.person_id, s.total]));
+  const has = (pid) => Object.prototype.hasOwnProperty.call(thisGame, pid);
+  const cur = withRank(S.dayScores, 'total');
+  const prev = withRank(S.dayScores.map((d) => ({ ...d, total: d.total - (thisGame[d.person_id] || 0), games: d.games - (has(d.person_id) ? 1 : 0) }))
+    .filter((d) => d.games > 0), 'total');
+  const showMove = prev.length > 0;
+  const move = (pid, r) => {
+    const p = prev.find((x) => x.person_id === pid);
+    if (!p) return '<span class="mv new">NEW</span>';
+    const d = p.rank - r;
+    return d > 0 ? `<span class="mv up">↑${d}</span>` : d < 0 ? `<span class="mv down">↓${-d}</span>` : '<span class="mv">→</span>';
+  };
+  return `<section><h2>この日の累計</h2><table><tr><th>順位</th>${showMove ? '<th></th>' : ''}<th>名前</th><th>ゲーム数</th><th>累計</th></tr>
+    ${cur.map((s) => `<tr><td>${s.rank}位</td>${showMove ? `<td>${move(s.person_id, s.rank)}</td>` : ''}<td>${esc(s.name)}</td><td>${s.games}</td><td><b>${s.total}</b></td></tr>`).join('')}</table></section>`;
 }
 function dayScoresHtml() {
   if (!S.dayScores || !S.dayScores.length) return '';
