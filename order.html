@@ -7,9 +7,10 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <style>
-  :root { --fg:#2b3240; --muted:#7b8190; --line:#d9dde6; --accent:#3c5a8a; --bg2:#eef1f6;
-          --paper:#f4f3ee; --sheet:#fdfdfa; --chip:#e3e8f1; --pin:#c9a227;
-          --ok:#5f7f1a; --done:#e9f2cf; --ng:#b00020; --tie:#b7791f; }
+  :root { --fg:#e8e4d8; --muted:#a2a8b6; --line:#343a49; --accent:#cfa85a; --onaccent:#1b1d22; --bg2:#252a36;
+          --paper:#15181f; --sheet:#1d212b; --field:#252a36; --chip:#2b3142; --pin:#cfa85a;
+          --ok:#b4d47a; --done:#26331c; --ng:#ff8080; --tie:#e6b85c;
+          --card:#efe9db; --cardfg:#2b2a26; --cardmuted:#7a7566; }
   * { box-sizing: border-box; }
   body { font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; color: var(--fg); background: var(--paper);
          max-width: 960px; margin: 0 auto; padding: 12px; line-height: 1.6; }
@@ -98,6 +99,28 @@
   .pod-rank { font-weight: bold; color: var(--accent); } .pod-name { font-size: 1.2rem; font-weight: bold; } .pod-pt { font-size: 1.1rem; }
   .score-tbl td, .score-tbl th { text-align: center; white-space: nowrap; }
   .all-tbl td { min-width: 8em; } .all-tbl .n { font-weight: bold; color: var(--accent); }
+  /* ===== 案A 夜の書斎（ダーク） ===== */
+  :root { color-scheme: dark; }
+  body { background: var(--paper); color: var(--fg); }
+  h1 { color: #f1ead6; }
+  section { background: var(--sheet); }
+  button { color: var(--onaccent); }
+  button.sub, button.warn { background: transparent; }
+  input[type=text], select, textarea { background: var(--field); color: var(--fg); border-color: var(--line); }
+  input::placeholder { color: #6f7686; }
+  th { color: var(--fg); }
+  #msg .e { background: #3a1d22; color: #ffb0b0; } #msg .i { background: var(--chip); color: var(--fg); }
+  section.minor { border-color: var(--line); }
+  .lead { background: transparent; }
+  .event.miss { background: #3a1d22; color: #ffb0b0; } .event.tie { background: #3b3018; }
+  .status .life { color: #ff6b6b; }
+  .pod { background: var(--sheet); }
+  /* カードは紙のまま（夜の机に置いたカード） */
+  .sc, .bigcard { background: var(--card); color: var(--cardfg); box-shadow: 0 4px 12px rgba(0,0,0,.55); }
+  .sc .w, .bigcard .g { color: var(--cardmuted); } .bigcard .c { color: var(--cardfg); } .bigcard .c .muted { color: var(--cardmuted); }
+  .sc .n { color: #8a5d12; } .sc .r.ok { color: #4f6d12; } .sc .r.tie { color: #9a6410; } .sc .r.miss { color: #b00020; }
+  /* QRコードは読み取りやすいよう白地に */
+  .qrbox svg { background: #fff; padding: 8px; border-radius: 6px; }
 </style>
 </head>
 <body>
