@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SHINKYO Order</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<style>
+  :root { --fg:#2b3240; --muted:#7b8190; --line:#d9dde6; --accent:#3c5a8a; --bg2:#eef1f6;
+          --paper:#f4f3ee; --sheet:#fdfdfa; --chip:#e3e8f1; --pin:#c9a227;
+          --ok:#5f7f1a; --done:#e9f2cf; --ng:#b00020; --tie:#b7791f; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; color: var(--fg); background: var(--paper);
+         max-width: 960px; margin: 0 auto; padding: 12px; line-height: 1.6; }
+  h1, h2, h3, .mincho { font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", "Noto Serif JP", serif; }
+  h1 { text-align: center; font-size: 1.9rem; letter-spacing: .05em; margin: 4px 0 8px; border-bottom: 2px solid var(--accent); padding-bottom: 6px; }
+  h2 { font-size: 1.1rem; margin: 0 0 8px; } h3 { font-size: 1rem; margin: 12px 0 4px; }
+  section { background: var(--sheet); border: 1px solid var(--line); border-radius: 4px; padding: 12px; margin-bottom: 12px; }
+  button { font-size: 1rem; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
+  button.sub { background: #fff; color: var(--accent); }
+  button.warn { background: #fff; color: var(--ng); border-color: var(--ng); }
+  button:disabled { opacity: .5; cursor: default; }
+  input[type=text], select, textarea { font-size: 1rem; padding: 6px 8px; border: 1px solid #bbb; border-radius: 6px; max-width: 100%; }
+  .muted { color: var(--muted); font-size: .9rem; } .ok { color: var(--ok); } .ng { color: var(--ng); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; background: var(--chip); margin: 2px; font-size: .9rem; }
+  .pill.done { background: var(--done); color: var(--ok); }
+  table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+  th, td { border: 1px solid var(--line); padding: 4px 6px; vertical-align: top; text-align: left; }
+  th { background: var(--chip); }
+  .scroll { overflow-x: auto; }
+  #msg { position: sticky; top: 0; z-index: 5; }
+  #msg div { padding: 8px 12px; border-radius: 8px; margin-bottom: 8px; }
+  #msg .e { background: #fde8e8; color: var(--ng); } #msg .i { background: var(--chip); color: var(--accent); }
+  .steps { margin: 0; padding-left: 1.4em; } .steps li { color: var(--muted); }
+  .steps li.now { color: var(--fg); font-weight: bold; } .steps li.now::after { content: ' ← いまココ'; color: var(--ng); }
+  .order span { white-space: nowrap; } .order .now { font-weight: bold; text-decoration: underline; } .order .past { color: var(--muted); }
+  details summary { cursor: pointer; font-weight: bold; }
+  section.minor { border-color: #eee; font-size: .8rem; color: var(--muted); padding: 8px 12px; }
+  section.minor .minor-title { font-weight: bold; margin-bottom: 2px; }
+  section.minor input, section.minor button { font-size: .85rem; padding: 3px 8px; }
+  a.btnlink { display: inline-block; font-size: .85rem; padding: 2px 8px; border: 1px solid var(--accent); border-radius: 8px; color: var(--accent); text-decoration: none; margin-left: 4px; }
+  .qrbox { text-align: center; } .qrbox svg { width: min(80vw, 360px); height: auto; }
+  ruby rt { font-size: .6em; }
+  /* 状態（ライフ・連続・ラウンド） */
+  .status { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: baseline; justify-content: center; text-align: center; }
+  .status .life { font-size: 1.6rem; color: #c53030; letter-spacing: .05em; }
+  .status .big { font-size: 1.4rem; font-weight: bold; }
+  .status .lab { font-size: .8rem; color: var(--muted); display: block; }
+  .event { text-align: center; font-size: 1.15rem; padding: 10px; border-radius: 6px; background: var(--chip); }
+  .event.ok { background: var(--done); color: var(--ok); } .event.miss { background: #fde8e8; color: var(--ng); }
+  .event.tie { background: #fdf1d8; color: var(--tie); } .event .bonus { display: block; font-weight: bold; color: #c53030; }
+  /* 場の並び */
+  .line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 0; }
+  .line .sep { font-size: 1.2rem; color: var(--muted); font-weight: bold; }
+  .line .item { display: flex; align-items: center; gap: 6px; }   /* 記号とカードを離さない */
+  .line .sep.eq { color: var(--tie); }
+  .sc { position: relative; background: #fff; border-radius: 3px; box-shadow: 0 2px 5px rgba(30,40,60,.18); padding: 8px 10px 6px; min-width: 96px; max-width: 180px; text-align: center; }
+  .sc::before { content: ''; position: absolute; top: -6px; left: 50%; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%;
+                background: radial-gradient(circle at 35% 35%, rgba(255,255,255,.75) 0 2px, var(--pin) 3px); box-shadow: 0 1px 2px rgba(0,0,0,.35); }
+  .sc .t { font-weight: bold; font-size: .9rem; line-height: 1.3; word-break: break-all; }
+  .sc .w { font-size: .75rem; color: var(--muted); }
+  .sc .n { font-size: 1.1rem; font-weight: bold; color: var(--accent); }
+  .sc .r { font-size: .75rem; font-weight: bold; } .sc .r.ok { color: var(--ok); } .sc .r.miss { color: var(--ng); } .sc .r.tie { color: var(--tie); }
+  .sc.target { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .lowhigh { display: flex; justify-content: space-between; font-size: .75rem; color: var(--muted); }
+  /* 手番 */
+  .turn { text-align: center; }
+  .turn .who { font-size: 1.05rem; }
+  .bigcard { display: inline-block; background: #fff; box-shadow: 0 3px 8px rgba(30,40,60,.2); border-radius: 4px; padding: 14px 20px; margin: 8px auto; max-width: 520px; }
+  .bigcard .t { font-size: 1.4rem; font-weight: bold; } .bigcard .c { margin-top: 6px; color: var(--fg); white-space: pre-wrap; text-align: left; }
+  .bigcard .g { font-size: .8rem; color: var(--muted); }
+  .decl { display: flex; gap: 12px; justify-content: center; margin-top: 10px; flex-wrap: wrap; }
+  .decl button { font-size: 1.2rem; padding: 12px 26px; min-width: 9em; }
+  .lead { max-width: 560px; margin: 6px auto 0; padding: 12px; border: 2px solid var(--accent); border-radius: 8px; background: var(--sheet); }
+  .wait { font-size: 1.1rem; color: var(--accent); }
+  .genres { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  .zero { text-align: center; } .zero .big { font-size: 1.8rem; color: var(--ng); font-weight: bold; }
+  /* 登録 */
+  .ent { display: grid; grid-template-columns: 8.5em 1fr 5.5em 1.2fr; gap: 6px 10px; align-items: center; }
+  .ent .h { font-size: .8rem; color: var(--muted); font-weight: bold; }
+  .ent input { width: 100%; } .ent input.sc-in { text-align: right; }
+  .ent .g { font-weight: bold; } .ent .lab-sp { display: none; }
+  @media (max-width: 640px) {   /* スマホ：ジャンルごとに縦に積む */
+    .ent { grid-template-columns: 5.5em 1fr; gap: 4px 8px; }
+    .ent .h { display: none; } .ent .lab-sp { display: block; font-size: .8rem; color: var(--muted); }
+    .ent .g { grid-column: 1 / -1; margin-top: 10px; border-bottom: 1px solid var(--line); }
+  }
+  .sum { font-size: 1.1rem; } .sum b.bad { color: var(--ng); } .sum b.good { color: var(--ok); }
+  /* 結果 */
+  .verdict { text-align: center; padding: 10px 0 4px; }
+  .verdict .v { font-size: 2rem; font-weight: bold; letter-spacing: .05em; }
+  .verdict .v.success { color: var(--ok); } .verdict .v.fail { color: var(--ng); }
+  .podium { display: flex; justify-content: center; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin: 8px 0 16px; }
+  .pod { text-align: center; background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 10px 14px; min-width: 130px; }
+  .pod-1 { border: 2px solid var(--pin); padding: 16px 20px; } .pod-1 .pod-name { font-size: 1.5rem; }
+  .pod-rank { font-weight: bold; color: var(--accent); } .pod-name { font-size: 1.2rem; font-weight: bold; } .pod-pt { font-size: 1.1rem; }
+  .score-tbl td, .score-tbl th { text-align: center; white-space: nowrap; }
+  .all-tbl td { min-width: 8em; } .all-tbl .n { font-weight: bold; color: var(--accent); }
+</style>
+</head>
+<body>
+<div id="msg"></div>
+<h1>SHINKYO Order</h1>
+<div id="app">読み込み中…</div>
+
+<script>
+// ===== 設定 =====
+const SUPABASE_URL = 'https://zqnyoflatbnhggjrtdjk.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_KuzXu_ggOF3dftOBWos33A_g5M-0uWw';
+const GENRES = ['小説・漫画', '映画・アニメ', '音楽・舞台', 'マダミス・ボドゲ', '謎解き・ホラー'];
+const BONUS_EVERY = 10;
+
+// ===== 共通 =====
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const PHASE_JA = { lobby: '待機中', entry: '心響の登録', play: 'プレイ', end: '結果' };
+const DECL_JA = { up: '大きい', down: '小さい' };
+const gname = (g) => GENRES[g - 1] || '';
+function flash(text, kind = 'i') {
+  const d = document.createElement('div'); d.className = kind; d.textContent = text;
+  $('msg').appendChild(d); setTimeout(() => d.remove(), kind === 'e' ? 8000 : 3500);
+}
+async function rpc(name, args) {
+  const { data, error } = await sb.rpc(name, args);
+  if (error) { flash(error.message, 'e'); throw error; }
+  return data;
+}
+async function sel(query) {
+  const { data, error } = await query;
+  if (error) { flash(error.message, 'e'); throw error; }
+  return data || [];
+}
+
+// ===== 状態 =====
+const params = new URLSearchParams(location.search);
+let dayId = params.get('day');
+const S = { me: null, day: null, people: [], room: null, players: [], cards: [], rounds: [], entries: [], scores: [] };
+const nameOf = (pid) => (S.people.find((p) => p.id === pid) || {}).name || '？';
+const leftRooms = () => { try { return JSON.parse(sessionStorage.getItem('soLeftRooms') || '[]'); } catch (e) { return []; } };
+function setLeft(rid, left) {
+  const s = new Set(leftRooms()); left ? s.add(rid) : s.delete(rid);
+  try { sessionStorage.setItem('soLeftRooms', JSON.stringify([...s])); } catch (e) {}
+}
+
+// ===== 起動（参加の仕組みは OMOIDE Geoguesser と共通） =====
+async function boot() {
+  let { data: { session } } = await sb.auth.getSession();
+  if (!session) {
+    const { data, error } = await sb.auth.signInAnonymously();
+    if (error) { $('app').textContent = 'ログインに失敗しました：' + error.message; return; }
+    session = data.session;
+  }
+  if (!dayId) return renderCreateDay();
+  S.me = await rpc('my_status', { p_day: dayId });
+  const tok = params.get('t');
+  if (tok) {
+    if (S.me) {
+      history.replaceState(null, '', location.pathname + '?day=' + dayId);
+    } else {
+      try { const r = await rpc('resume_by_token', { p_day: dayId, p_token: tok }); flash(r.name + ' さんとして入りました'); } catch (e) {}
+      S.me = await rpc('my_status', { p_day: dayId });
+    }
+  }
+  if (params.get('showqr')) return renderQr();
+  if (!S.me) return renderJoin();
+  subscribe();
+  await reload();
+  setInterval(() => reload(), 15000);   // 通知が届かなかったときの保険
+}
+
+// ===== QRコード表示（別タブ） =====
+async function renderQr() {
+  if (!S.me) { $('app').textContent = 'このブラウザではまだ参加していません。元のタブで参加してから開いてください。'; return; }
+  let tk;
+  try { tk = await rpc('create_handover_token', { p_day: dayId }); } catch (e) { $('app').textContent = 'QRコードを作れませんでした。'; return; }
+  const url = location.origin + location.pathname + '?day=' + dayId + '&t=' + tk.token;
+  const exp = new Date(Date.now() + 10 * 60 * 1000);
+  const hhmm = exp.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  let svg = '';
+  try { const qr = qrcode(0, 'M'); qr.addData(url); qr.make(); svg = qr.createSvgTag({ cellSize: 8, margin: 4 }); }
+  catch (e) { svg = '<p class="ng">QRコードを作れませんでした。引き継ぎコードを手で入力してください。</p>'; }
+  $('app').innerHTML = `<section class="qrbox"><h2>${esc(S.me.name)} さんの引き継ぎ用QRコード</h2>
+    <p>スマホのカメラで読み取って開くと、<b>${esc(S.me.name)}</b> さんとして同じゲームに参加できます。</p>
+    <div id="qrimg">${svg}</div>
+    <p id="qrexp">このQRコードは <b>${hhmm}</b> まで（10分間）有効です。</p>
+    <p><button class="sub" id="qrnew">新しいQRコードを作る</button></p>
+    <p class="muted">うまく読み取れないときは、スマホで招待リンクを開き、「すでに別の端末で参加している方」の欄に引き継ぎコード <b>${esc(S.me.code)}</b> を入力してください。<br>
+    読み取りが終わったら、このタブは閉じて大丈夫です。</p></section>`;
+  $('qrnew').onclick = () => renderQr();
+  clearTimeout(window._qrTimer);
+  window._qrTimer = setTimeout(() => {
+    $('qrimg').innerHTML = '<p class="ng">有効期限が切れました。</p>';
+    $('qrexp').textContent = '「新しいQRコードを作る」を押してください。';
+  }, Math.max(0, exp - Date.now()));
+}
+
+// ===== 日付の作成・参加 =====
+function renderCreateDay() {
+  $('app').innerHTML = `<section><h2>新しい日付を作る（ホスト）</h2>
+    <p class="muted">OMOIDE Geoguesser で作った日付があれば、その招待リンクの「index.html」を「order.html」に変えて開くと、同じ参加者のまま遊べます。</p>
+    <div class="row"><label>あなたの名前 <input type="text" id="cname" maxlength="20"></label></div>
+    <div class="row"><label>メモ <input type="text" id="cmemo" placeholder="例：年末会"></label></div>
+    <div class="row"><label><input type="checkbox" id="ctest"> テスト用（ボットが使えます）</label></div>
+    <p><button id="cbtn">作成</button></p></section>`;
+  $('cbtn').onclick = async () => {
+    const name = $('cname').value.trim(); if (!name) return flash('名前を入れてください', 'e');
+    const r = await rpc('create_day', { p_name: name, p_memo: $('cmemo').value.trim(), p_is_test: $('ctest').checked });
+    location.search = '?day=' + r.day_id;
+  };
+}
+function renderJoin() {
+  $('app').innerHTML = `<section><h2>はじめて参加する方</h2>
+    <p>名前を入れて「参加」を押してください。</p>
+    <div class="row"><label>名前 <input type="text" id="jname" maxlength="20"></label><button id="jbtn">参加</button></div></section>
+    <section class="minor"><div class="minor-title">すでに別の端末で参加している方</div>
+    <div>参加済みの端末の画面上部に出ている引き継ぎコード（6文字）を入れて、「入り直す」を押してください。</div>
+    <div class="row" style="margin-top:6px"><label>引き継ぎコード <input type="text" id="rcode" maxlength="6" style="text-transform:uppercase"></label><button class="sub" id="rbtn">入り直す</button></div></section>`;
+  $('jbtn').onclick = async () => {
+    const name = $('jname').value.trim(); if (!name) return flash('名前を入れてください', 'e');
+    await rpc('join_day', { p_day: dayId, p_name: name }); location.reload();
+  };
+  $('rbtn').onclick = async () => {
+    await rpc('resume_day', { p_day: dayId, p_code: $('rcode').value }); location.reload();
+  };
+}
+
+// ===== リアルタイム更新 =====
+let reloadTimer = null, loading = false, again = false;
+function scheduleReload() { clearTimeout(reloadTimer); reloadTimer = setTimeout(reload, 300); }
+function subscribe() {
+  const ch = sb.channel('order-' + dayId);
+  for (const t of ['so_rooms', 'so_players', 'so_cards', 'so_rounds', 'people']) {
+    ch.on('postgres_changes', { event: '*', schema: 'public', table: t }, scheduleReload);
+  }
+  ch.subscribe();
+}
+
+// ===== データ読み込み =====
+async function reload() {
+  if (loading) { again = true; return; }
+  loading = true;
+  try {
+    S.day = (await sel(sb.from('days').select('*').eq('id', dayId)))[0];
+    S.people = await sel(sb.from('people').select('id,name,is_bot').eq('day_id', dayId));
+    const rooms = await sel(sb.from('so_rooms').select('*').eq('day_id', dayId).order('seq', { ascending: false }).limit(1));
+    S.room = rooms[0] || null;
+    if (S.room) {
+      const rid = S.room.id;
+      S.players = await sel(sb.from('so_players').select('*').eq('room_id', rid));
+      if (!S.players.find((p) => p.person_id === S.me.person_id) && !leftRooms().includes(rid)) {
+        await rpc('so_join_room', { p_room: rid });
+        S.players = await sel(sb.from('so_players').select('*').eq('room_id', rid));
+      }
+      S.cards = await sel(sb.from('so_cards').select('*').eq('room_id', rid));
+      S.rounds = await sel(sb.from('so_rounds').select('*').eq('room_id', rid).order('round_no'));
+      S.entries = await sel(sb.from('so_entries').select('*').eq('room_id', rid));   // 自分の分だけ（終了後は全員分）
+      S.scores = S.room.phase === 'end' ? await rpc('so_scores', { p_room: rid }) : [];
+    }
+    render();
+  } catch (e) { console.error(e); }
+  finally { loading = false; if (again) { again = false; scheduleReload(); } }
+}
+
+// ===== 画面 =====
+let lastSig = '';
+function render() {
+  const sig = JSON.stringify(S);
+  if (sig === lastSig) return;
+  lastSig = sig;
+  const saved = {};
+  document.querySelectorAll('#app select[id], #app input[type=text][id], #app textarea[id]').forEach((el) => { saved[el.id] = el.value; });
+  renderInner();
+  for (const [id, v] of Object.entries(saved)) {
+    const el = $(id); if (!el || !v || el.value) continue;
+    if (el.tagName === 'SELECT' && ![...el.options].some((o) => o.value === v)) continue;   // 選択肢から消えた値は戻さない
+    el.value = v;
+  }
+  updateSum();
+}
+// 部品ごとに、中身が変わったところだけ差し替える（入力中のフォームを壊さない）
+function commit(parts) {
+  const app = $('app');
+  if (app.dataset.init !== '1') { app.innerHTML = ''; app.dataset.init = '1'; }
+  const keys = new Set(parts.map((p) => p[0]));
+  [...app.children].forEach((ch) => { if (!keys.has(ch.dataset.key)) ch.remove(); });
+  let prev = null;
+  for (const [k, html] of parts) {
+    let el = [...app.children].find((c) => c.dataset.key === k);
+    if (!el) { el = document.createElement('div'); el.dataset.key = k; }
+    if (prev ? prev.nextElementSibling !== el : app.firstElementChild !== el) { prev ? prev.after(el) : app.prepend(el); }
+    if (el._html !== html) { el.innerHTML = html; el._html = html; }
+    prev = el;
+  }
+}
+
+function renderInner() {
+  const me = S.me, room = S.room, isHost = me.is_host;
+  const myRp = room && S.players.find((p) => p.person_id === me.person_id);
+  const byName = (a, b) => nameOf(a.person_id).localeCompare(nameOf(b.person_id), 'ja');
+  const playing = S.players.filter((p) => p.status === 'playing').sort(byName);
+  const amPlaying = myRp && myRp.status === 'playing';
+  const parts = []; const add = (key, html) => parts.push([key, html]);
+
+  add('header', `<section><div class="row" style="justify-content:space-between">
+    <div><b>${esc(me.name)}</b> さん ${isHost ? '<span class="pill">ホスト</span>' : ''}
+      ${S.day.is_test ? '<span class="pill">テスト用</span>' : ''}
+      ${room ? `<span class="pill">第${room.seq}ゲーム：${PHASE_JA[room.phase]}</span>` : ''}
+      ${myRp && myRp.status === 'spectator' ? '<span class="pill">観戦中</span>' : ''}
+      ${myRp && myRp.status === 'left' ? '<span class="pill">途中で抜けました</span>' : ''}</div>
+    <div class="muted">引き継ぎコード：<b>${esc(me.code)}</b>（別の端末で入るときに使います）
+      <a class="btnlink" href="?day=${esc(dayId)}&showqr=1" target="_blank" rel="noopener">QRコードで表示</a></div></div>
+    <div class="muted">招待リンク：<span id="link">${esc(location.origin + location.pathname + '?day=' + dayId)}</span>
+      <button class="sub" id="copyLink" style="padding:2px 8px;font-size:.85rem">コピー</button></div></section>`);
+
+  if (!room) {
+    add('noroom', `<section>${isHost ? '<button id="newRoom">ゲームを作る</button>' : 'ホストがゲームを作るのを待っています…'}</section>`);
+    add('rules', rulesHtml(true));
+    commit(parts); bind(); return;
+  }
+  add('steps', stepsHtml(room.phase));
+
+  // ----- 待機 -----
+  if (room.phase === 'lobby') {
+    let h = `<section><h2>参加者（${playing.length}人）</h2>
+      <div>${playing.map((p) => `<span class="pill">${esc(nameOf(p.person_id))}</span>`).join('')}</div>
+      <p class="muted">2人以上で開始できます。</p>`;
+    if (isHost) {
+      h += `${S.day.is_test ? `<div class="row" style="margin-top:8px"><label>ボット <input type="text" id="nb" value="9" size="2"> 人</label><button class="sub" id="addBots">追加</button></div>` : ''}
+        <p><button id="start">ゲーム開始</button></p>`;
+    } else if (myRp) {
+      h += `<p class="muted">ホストの開始を待っています…</p><button class="sub" id="leave">このゲームには参加しない</button>`;
+    } else {
+      h += `<p class="muted">このゲームには参加していません。</p><button id="rejoin">このゲームに参加する</button>`;
+    }
+    add('lobby', h + '</section>');
+    add('rules', rulesHtml(true));
+  }
+
+  // ----- 登録 -----
+  if (room.phase === 'entry') {
+    const done = playing.filter((p) => p.entered).length;
+    add('entry-status', `<section><h2>心響の登録（${done} / ${playing.length}人）</h2>
+      <div>${playing.map((p) => `<span class="pill ${p.entered ? 'done' : ''}">${esc(nameOf(p.person_id))}${p.entered ? ' ✓' : ''}</span>`).join('')}</div>
+      <p class="muted">全員の登録がそろうと、自動でプレイが始まります。</p></section>`);
+    if (amPlaying) add('entry-form', entryFormHtml());
+    add('rules', rulesHtml(false));
+  }
+
+  // ----- プレイ -----
+  if (room.phase === 'play') {
+    add('status', statusHtml(room));
+    const ev = eventHtml(room); if (ev) add('event', ev);
+    if (room.stage === 'choose') add('choose', chooseHtml(room, isHost));
+    if (room.stage === 'zero') add('zero', zeroHtml(room, isHost));
+    if (room.stage === 'turn') add('turn', turnHtml(room));
+    if (room.round_no > 0) add('line', `<section><h2>場の並び（ラウンド${room.round_no}：${esc(gname(room.genre))}）</h2>${lineHtml(room.round_no, room.stage === 'turn')}</section>`);
+    if (amPlaying || (myRp && myRp.status === 'left')) add('mine', mineHtml());
+    const pub = publicHtml(); if (pub) add('public', pub);
+    const past = pastHtml(room); if (past) add('past', past);
+    add('rules', rulesHtml(false));
+  }
+
+  // ----- 結果 -----
+  if (room.phase === 'end') {
+    add('verdict', verdictHtml(room));
+    add('scores', scoresHtml(room));
+    add('all', allEntriesHtml());
+    add('past', pastHtml(room, true));
+    if (isHost) add('next', '<section><button id="newRoom">次のゲームを作る</button></section>');
+  }
+
+  // ----- ホスト操作 -----
+  if (isHost && ['entry', 'play'].includes(room.phase)) {
+    let h = '<section><h2>ホスト操作</h2>';
+    if (room.phase === 'entry') {
+      h += `<div class="row"><button class="warn" id="skip">登録待ちをスキップ</button>
+        ${S.day.is_test ? '<button class="sub" id="botEntry">ボットに登録させる</button>' : ''}</div>
+        <p class="muted">スキップ：まだ登録していない人を、このゲームでは観戦者にして始めます。</p>`;
+    } else {
+      const others = playing.filter((p) => p.person_id !== me.person_id);
+      h += `<div class="row"><select id="leftWho"><option value="">（抜けた人を選ぶ）</option>${others.map((p) => `<option value="${p.person_id}">${esc(nameOf(p.person_id))}</option>`).join('')}</select>
+        <button class="warn" id="markLeft">抜ける扱いにする</button></div>
+        <p class="muted">通話が切れたなど、途中で抜けた人に使います。その人の番は飛ばされ、出したカードは場に残ります。</p>
+        ${S.day.is_test ? '<div class="row"><button class="sub" id="botOne">ボットを1手動かす</button><button class="sub" id="botAll">ボットの番をまとめて進める</button></div>' : ''}`;
+    }
+    add('host', h + '</section>');
+  }
+  commit(parts); bind();
+}
+
+// いまどの段階か
+function stepsHtml(phase) {
+  const order = ['lobby', 'entry', 'play', 'end'];
+  return `<section><h2>ゲームの進み具合</h2><ol class="steps">${order.map((k) => `<li class="${k === phase ? 'now' : ''}">${PHASE_JA[k]}</li>`).join('')}</ol></section>`;
+}
+
+// 登録フォーム
+function entryFormHtml() {
+  const mine = Object.fromEntries(S.entries.filter((e) => e.person_id === S.me.person_id).map((e) => [e.genre, e]));
+  const entered = (S.players.find((p) => p.person_id === S.me.person_id) || {}).entered;
+  return `<section><h2>あなたの登録</h2>
+    ${entered ? '<p class="ok">登録済みです。全員の登録がそろうまでは直せます。</p>' : ''}
+    <ul class="muted" style="padding-left:1.2em;margin:4px 0 8px">
+      <li><b>心に響いたもの</b>：作品名・アーティスト名・公演名など。該当がなければ、ジャンル外の紹介したいものでもOK（分類を添えてください）</li>
+      <li><b><ruby>心響<rt>しんきょう</rt></ruby>度</b>：どれだけ心に響いたか。1以上で、5つの合計が100になるように振り分けてください</li>
+      <li><b>心響ポイント（任意）</b>：どこが響いたかを自由に。作品紹介でも何でもOK</li>
+    </ul>
+    <div class="ent"><div class="h">ジャンル</div><div class="h">心に響いたもの</div><div class="h">心響度</div><div class="h">心響ポイント（任意）</div>
+    ${GENRES.map((g, i) => {
+      const e = mine[i + 1] || {};
+      return `<div class="g">${esc(g)}</div>
+        <div class="lab-sp">心に響いたもの</div><div><input type="text" id="e_t${i + 1}" maxlength="60" value="${esc(e.title || '')}"></div>
+        <div class="lab-sp">心響度</div><div><input type="text" class="sc-in" id="e_s${i + 1}" inputmode="numeric" maxlength="3" value="${e.score ?? ''}" style="max-width:5.5em"></div>
+        <div class="lab-sp">心響ポイント</div><div><input type="text" id="e_c${i + 1}" maxlength="200" value="${esc(e.comment || '')}"></div>`;
+    }).join('')}</div>
+    <p class="sum">心響度の合計：<b id="esum">0</b> / 100</p>
+    <p class="ng" id="eerr"></p>
+    <p><button id="submitEntry">${entered ? '登録を直す' : '登録する'}</button></p></section>`;
+}
+const toInt = (s) => { const t = String(s ?? '').trim().replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)); return /^\d+$/.test(t) ? Number(t) : NaN; };
+function updateSum() {
+  if (!$('esum')) return;
+  let s = 0; for (let g = 1; g <= 5; g++) { const v = toInt($('e_s' + g).value); if (!isNaN(v)) s += v; }
+  $('esum').textContent = s; $('esum').className = s === 100 ? 'good' : 'bad';
+}
+document.addEventListener('input', (e) => { if (e.target.id && e.target.id.startsWith('e_s')) updateSum(); });
+async function submitEntry() {
+  const items = [], errs = [];
+  for (let g = 1; g <= 5; g++) {
+    const title = $('e_t' + g).value.trim(), score = toInt($('e_s' + g).value), comment = $('e_c' + g).value.trim();
+    if (!title) errs.push(`${gname(g)}：心に響いたものが空です`);
+    if (isNaN(score) || score < 1) errs.push(`${gname(g)}：心響度は1以上の整数で入れてください`);
+    items.push({ genre: g, title, score, comment });
+  }
+  const sum = items.reduce((a, x) => a + (isNaN(x.score) ? 0 : x.score), 0);
+  if (sum !== 100) errs.push(`心響度の合計が100になっていません（いま${sum}）`);
+  $('eerr').innerHTML = errs.map((e) => '※ ' + esc(e)).join('<br>');
+  if (errs.length) return flash('入力を確かめてください', 'e');
+  await rpc('so_submit_entries', { p_room: S.room.id, p_items: items });
+  flash('登録しました'); await reload();
+}
+
+// ライフ・連続・ラウンド
+function statusHtml(room) {
+  const hearts = room.life <= 10 ? '♥'.repeat(room.life) || '♡' : `♥ × ${room.life}`;
+  const toBonus = BONUS_EVERY - (room.run % BONUS_EVERY);
+  return `<section><div class="status">
+    <div><span class="lab">ライフ</span><span class="life">${hearts}</span> <b>${room.life}</b></div>
+    <div><span class="lab">連続成功</span><span class="big">${room.run}</span> <span class="muted">（あと${toBonus}回でライフ+1）</span></div>
+    <div><span class="lab">ラウンド</span><span class="big">${room.round_no} / 5</span> ${room.genre && room.stage !== 'choose' ? esc(gname(room.genre)) : ''}</div>
+    ${room.revive_count ? `<div><span class="lab">復活</span><span class="big">${room.revive_count}</span>回</div>` : ''}
+  </div></section>`;
+}
+// 直前の出来事
+function eventHtml(room) {
+  const ev = room.event;
+  if (!ev || ev.round !== room.round_no) return '';
+  const who = esc(nameOf(ev.person));
+  let cls = '', t;
+  if (ev.result === 'first') t = `${who} さんが『${esc(ev.title)}』を場に出しました`;
+  else {
+    const d = `${who} さん「${DECL_JA[ev.decl]}」→ `;
+    if (ev.result === 'ok') { cls = 'ok'; t = d + '正解！'; }
+    else if (ev.result === 'tie') { cls = 'tie'; t = d + '同点！ 当たり（ライフ+1）'; }
+    else { cls = 'miss'; t = d + '残念、不正解（ライフ-1）'; }
+  }
+  if (ev.bonus) t += `<span class="bonus">${ev.run}連続成功！ ライフ+1</span>`;
+  return `<section class="event ${cls}">${t}</section>`;
+}
+// ジャンル選び（ラウンドの合間）
+function chooseHtml(room, isHost) {
+  const used = new Set(S.rounds.map((r) => r.genre));
+  const left = GENRES.map((g, i) => i + 1).filter((g) => !used.has(g));
+  const head = room.round_no === 0 ? '最初のジャンル' : `ラウンド${room.round_no}が終わりました。次のジャンル`;
+  if (!isHost) return `<section class="turn"><p class="wait">${head}を、ホストが選んでいます…</p></section>`;
+  return `<section class="turn"><h2>${head}を選んでください</h2>
+    <div class="genres">${left.map((g) => `<button class="pickGenre" data-g="${g}">${esc(gname(g))}</button>`).join('')}</div>
+    ${room.round_no >= 1 ? `<p style="margin-top:14px"><button class="warn" id="endNow">ここで終了（結果へ）</button></p>
+      <p class="muted">時間が足りないときは、ここで終了できます。ライフが残っていれば成功です。</p>` : ''}</section>`;
+}
+// ライフ0
+function zeroHtml(room, isHost) {
+  return `<section class="zero"><div class="big">ライフ 0</div>
+    <p>ミッション失敗です。最初にライフが0になった位置：ラウンド${room.first_zero_round}・${room.first_zero_turn}人目</p>
+    ${isHost ? `<div class="decl"><button id="revive">ライフ1で復活</button><button class="warn" id="zeroEnd">ここで終了</button></div>
+      <p class="muted">復活すると、記録は「失敗（復活○回）」のまま、最後まで遊べます。</p>`
+      : '<p class="wait">続けるか終えるかを、ホストが選んでいます…</p>'}</section>`;
+}
+// 手番
+function turnHtml(room) {
+  const order = S.players.filter((p) => p.turn_order != null && p.status === 'playing').sort((a, b) => a.turn_order - b.turn_order);
+  const cur = S.cards.find((c) => c.round_no === room.round_no && c.idx === room.turn_idx);
+  const placed = S.cards.filter((c) => c.round_no === room.round_no && c.placed).sort((a, b) => b.idx - a.idx);
+  const prev = placed[0];
+  const placedIdx = new Set(placed.map((c) => c.idx));
+  let h = `<section class="turn"><p class="order">手番の順番：${order.map((p) => {
+    const cls = p.turn_order === room.turn_idx ? 'now' : (p.turn_order < room.turn_idx ? 'past' : '');
+    return `<span class="${cls}">${esc(nameOf(p.person_id))}${p.turn_order === room.turn_idx ? '（いま）' : ''}</span>`;
+  }).join(' → ')}</p>`;
+  if (!cur) return h + '<p class="muted">読み込み中…</p></section>';
+  const mine = cur.person_id === S.me.person_id;
+  h += `<p class="who"><b>${esc(nameOf(cur.person_id))}</b> さんの番</p>
+    <div class="bigcard"><div class="g">${esc(gname(cur.genre))}</div><div class="t">${esc(cur.title)}</div>
+    ${cur.comment ? `<div class="c"><span class="muted">心響ポイント：</span>${esc(cur.comment)}</div>` : ''}</div>`;
+  if (!prev) {
+    h += mine
+      ? `<div class="lead"><p>ラウンド最初のカードです。紹介したい人は Discord で紹介してから、場に出してください。</p>
+          <div class="decl"><button id="actPlace">場に出す</button></div></div>`
+      : `<p class="wait">${esc(nameOf(cur.person_id))} さんが、このカードを場に出します</p>`;
+  } else {
+    const q = `『${esc(prev.title)}』（${esc(nameOf(prev.person_id))} さん）`;
+    h += mine
+      ? `<div class="lead"><p>紹介（任意）→ みんなと相談 → 宣言してください。</p>
+          <p>このカードの心響度は、${q}より……</p>
+          <div class="decl"><button id="actUp">大きい</button><button id="actDown">小さい</button></div>
+          <p class="muted">自分の数字は相談中も言わないでください（ほのめかすのはOK）。押すとすぐにめくれます。</p></div>`
+      : `<p class="wait">${esc(nameOf(cur.person_id))} さんが、${q}より大きいか小さいかを考えています。相談に乗りましょう</p>`;
+  }
+  return h + '</section>';
+}
+// 場の並び（小さい順。同点は＝）
+function lineHtml(roundNo, showTarget) {
+  const cs = S.cards.filter((c) => c.round_no === roundNo && c.placed).sort((a, b) => a.ord - b.ord || a.idx - b.idx);
+  if (!cs.length) return '<p class="muted">まだカードはありません。</p>';
+  const last = Math.max(...cs.map((c) => c.idx));
+  const R = { first: ['', '最初'], ok: ['ok', '○ 正解'], tie: ['tie', '＝ 当たり'], miss: ['miss', '× ミス'] };
+  return `<div class="lowhigh"><span>← 小さい</span><span>大きい →</span></div><div class="line">${cs.map((c, i) => {
+    const sep = i === 0 ? '' : `<span class="sep ${cs[i - 1].ord === c.ord ? 'eq' : ''}">${cs[i - 1].ord === c.ord ? '＝' : '＜'}</span>`;
+    const target = showTarget && c.idx === last;
+    return `<span class="item">${sep}<div class="sc ${target ? 'target' : ''}"><div class="t">${esc(c.title)}</div><div class="w">${esc(nameOf(c.person_id))}</div>
+      ${c.score != null ? `<div class="n">${c.score}</div>` : ''}<div class="r ${R[c.result][0]}">${R[c.result][1]}</div>
+      ${target ? '<div class="w"><b>比べる相手</b></div>' : ''}</div></span>`;
+  }).join('')}</div>`;
+}
+// 自分の登録（自分にだけ見える）
+function mineHtml() {
+  const mine = S.entries.filter((e) => e.person_id === S.me.person_id).sort((a, b) => a.genre - b.genre);
+  if (!mine.length) return '';
+  const played = new Set(S.cards.filter((c) => c.person_id === S.me.person_id && c.placed).map((c) => c.genre));
+  const rest = mine.filter((e) => !played.has(e.genre)).reduce((a, e) => a + e.score, 0);
+  return `<section><details open><summary>あなたの登録（あなたにだけ見えています）</summary>
+    <div class="scroll"><table><tr><th>ジャンル</th><th>心に響いたもの</th><th>心響度</th><th></th></tr>
+    ${mine.map((e) => `<tr><td>${esc(gname(e.genre))}</td><td>${esc(e.title)}</td><td><b>${e.score}</b></td><td class="muted">${played.has(e.genre) ? '場に出した' : ''}</td></tr>`).join('')}
+    </table></div><p class="muted">まだ場に出していない分の心響度：${rest}</p></details></section>`;
+}
+// 公開された心響度（1〜3ラウンド目）と残りポイント
+function publicHtml() {
+  const open = S.rounds.filter((r) => r.round_no <= 3);
+  if (!open.length) return '';
+  const people = S.players.filter((p) => p.status !== 'spectator').sort((a, b) => nameOf(a.person_id).localeCompare(nameOf(b.person_id), 'ja'));
+  const val = (pid, g) => { const c = S.cards.find((x) => x.person_id === pid && x.genre === g && x.score != null); return c ? c.score : null; };
+  return `<section><h2>公開された心響度</h2>
+    <div class="scroll"><table class="score-tbl"><tr><th>名前</th>${open.map((r) => `<th>${esc(gname(r.genre))}</th>`).join('')}<th>残りポイント</th><th>残りジャンル</th></tr>
+    ${people.map((p) => {
+      const vs = open.map((r) => val(p.person_id, r.genre));
+      const known = vs.filter((v) => v != null);
+      return `<tr><td>${esc(nameOf(p.person_id))}${p.status === 'left' ? '<span class="muted">（抜けた）</span>' : ''}</td>${vs.map((v) => `<td>${v ?? '—'}</td>`).join('')}
+        <td><b>${100 - known.reduce((a, v) => a + v, 0)}</b></td><td>${5 - known.length}</td></tr>`;
+    }).join('')}</table></div>
+    <p class="muted">1〜3ラウンド目の心響度は、ラウンドが終わるたびに公開されます。4・5ラウンド目は最後にまとめて公開です。</p></section>`;
+}
+// 終わったラウンドの並び
+function pastHtml(room, all) {
+  const rs = S.rounds.filter((r) => all || r.round_no < room.round_no);   // プレイ中は、上に出している今のラウンド以外
+  if (!rs.length) return '';
+  return `<section><details${all ? ' open' : ''}><summary>${all ? 'ラウンドごとの並び' : 'これまでのラウンドの並び'}</summary>
+    ${rs.map((r) => `<h3>ラウンド${r.round_no}：${esc(gname(r.genre))} ${r.success ? '<span class="ok">（成功）</span>' : '<span class="ng">（ライフ0あり）</span>'}</h3>${lineHtml(r.round_no, false)}`).join('')}
+  </details></section>`;
+}
+// 結果
+function verdictHtml(room) {
+  const zeroAt = room.first_zero_round ? `ラウンド${room.first_zero_round}・${room.first_zero_turn}人目でライフ0` : '';
+  let v, sub = '';
+  if (room.outcome === 'success') {
+    v = 'ミッション成功！';
+    sub = room.round_no >= 5 && room.end_reason === 'complete' ? '5ラウンドすべてクリア' : `${S.rounds.length}ラウンドで成功`;
+  } else {
+    v = 'ミッション失敗';
+    if (room.end_reason === 'complete') sub = `復活${room.revive_count}回で完走（最初は${zeroAt}）`;
+    else if (room.end_reason === 'zero') sub = room.revive_count ? `復活${room.revive_count}回（最後はライフ0で終了。最初は${zeroAt}）` : zeroAt;
+    else sub = `復活${room.revive_count}回（最初は${zeroAt}）`;
+  }
+  return `<section class="verdict"><div class="v ${room.outcome}">${v}</div><div>${esc(sub)}</div>
+    <div class="status" style="margin-top:10px">
+      <div><span class="lab">残りライフ</span><span class="big">${room.life}</span></div>
+      <div><span class="lab">ライフ+1ボーナス</span><span class="big">${room.bonus_count}</span>回</div>
+      <div><span class="lab">最長の連続成功</span><span class="big">${room.best_run}</span></div>
+      <div><span class="lab">遊んだラウンド</span><span class="big">${room.round_no}</span></div></div></section>`;
+}
+function withRank(list, key) {
+  return [...list].sort((a, b) => b[key] - a[key] || String(a.name).localeCompare(String(b.name), 'ja'))
+    .map((x, _, arr) => ({ ...x, rank: 1 + arr.filter((y) => y[key] > x[key]).length }));
+}
+function scoresHtml(room) {
+  const list = withRank(S.scores, 'total');
+  const top = list.filter((s) => s.rank <= 3);
+  return `<section><h2>第${room.seq}ゲームの順位</h2>
+    <div class="podium">${top.map((s) => `<div class="pod pod-${s.rank}"><div class="pod-rank mincho">${s.rank}位</div>
+      <div class="pod-name">${esc(s.name)}</div><div class="pod-pt"><b>${s.total}</b> 点</div></div>`).join('')}</div>
+    <div class="scroll"><table class="score-tbl"><tr><th>順位</th><th>名前</th><th>合計</th><th>大小を当てた</th><th>ラウンド成功</th><th>ミッション成功</th></tr>
+      ${list.map((s) => `<tr><td>${s.rank}位</td><td>${esc(s.name)}${s.status === 'left' ? '<span class="muted">（途中で抜けた）</span>' : ''}</td><td><b>${s.total}</b></td>
+        <td>${s.hit_pts}<span class="muted">（${s.hits}回）</span></td><td>${s.round_pts}</td><td>${s.mission_pts}</td></tr>`).join('')}
+    </table></div>
+    <p class="muted">大小を当てた：1回3点（各ラウンド最初の人と同点も含む）／ラウンド成功：1ラウンド3点／ミッション成功（復活なし）：10点</p></section>`;
+}
+function allEntriesHtml() {
+  const people = [...new Set(S.entries.map((e) => e.person_id))].sort((a, b) => nameOf(a).localeCompare(nameOf(b), 'ja'));
+  const get = (pid, g) => S.entries.find((e) => e.person_id === pid && e.genre === g);
+  return `<section><h2>みんなの心に響いたもの</h2><div class="scroll"><table class="all-tbl"><tr><th>名前</th>${GENRES.map((g) => `<th>${esc(g)}</th>`).join('')}</tr>
+    ${people.map((pid) => `<tr><td style="white-space:nowrap"><b>${esc(nameOf(pid))}</b></td>${GENRES.map((_, i) => {
+      const e = get(pid, i + 1); if (!e) return '<td></td>';
+      return `<td><span class="n">${e.score}</span>　${esc(e.title)}${e.comment ? `<div class="muted">${esc(e.comment)}</div>` : ''}</td>`;
+    }).join('')}</tr>`).join('')}</table></div></section>`;
+}
+
+// ルール説明
+function rulesHtml(open) {
+  return `<section><details${open ? ' open' : ''}><summary>ルール説明</summary>
+    <p>全員で協力するゲームです。今年心に響いたエンタメの「<ruby>心響<rt>しんきょう</rt></ruby>度」を、みんなで読み合います。</p>
+    <h3>登録</h3>
+    <p>5つのジャンル（${GENRES.join('／')}）それぞれで、今年心に響いたものを1つずつ挙げ、心響度を合計100になるように振り分けます（それぞれ1以上）。該当がなければ、ジャンル外の紹介したいものでもOKです。</p>
+    <h3>ラウンドの流れ</h3>
+    <ol>
+      <li>ホストがジャンルを1つ選ぶと、ラウンドが始まります（全5ラウンド。手番の順番は毎回ランダム）。</li>
+      <li>最初の人は、そのジャンルのカードを場に出します。作品名と心響ポイントが公開されます（心響度は伏せたまま）。</li>
+      <li>2人目からは、自分のカードの心響度が<b>1つ前の人のカードより大きいか小さいか</b>を宣言します。宣言の前に、みんなと相談してOK。ただし自分の数字は言わないでください（ほのめかすのはOK）。最後に決めるのは手番の人です。</li>
+      <li>宣言するとカードがめくられ、場の並び（小さい順）のどこに入ったかと、正解かどうかが分かります。数字は伏せたままです。</li>
+    </ol>
+    <p>1〜3ラウンド目の心響度は、ラウンドが終わるたびに全員分が公開され、各自の残りポイントが分かります。4・5ラウンド目は最後にまとめて公開です。</p>
+    <h3>ライフ</h3>
+    <ul>
+      <li>ライフは全員で共有。5からスタートします。</li>
+      <li>不正解でライフ-1。同点はどちらを宣言しても正解で、さらに「当たり」としてライフ+1。</li>
+      <li>正解（同点を含む）が${BONUS_EVERY}回続くとライフ+1（各ラウンドの最初の人も成功に数えます）。</li>
+      <li>ライフが1以上のまま5ラウンド終われば成功。0になったら失敗です。ホストは「ライフ1で復活」して最後まで続けるか、「ここで終了」するかを選べます。</li>
+    </ul>
+    <h3>得点（この日の累計に足します）</h3>
+    <ul>
+      <li>大小を当てた：1回3点（各ラウンドの最初の人・同点も含む）</li>
+      <li>ラウンド成功（そのラウンド中にライフが0にならなかった）：1ラウンドにつき3点</li>
+      <li>ミッション成功（一度も復活せずに成功）：10点</li>
+    </ul>
+    <h3>スマホとPCの両方で参加するには</h3>
+    <p>画面上部の引き継ぎコードの横にある「<b>QRコードで表示</b>」を押し、2台目のスマホのカメラで読み取ってください。同じプレイヤーとして参加できます。</p>
+  </details></section>`;
+}
+
+// ===== ボタンの動作 =====
+function on(id, fn) {
+  const el = $(id); if (!el) return;
+  el.onclick = async () => { el.disabled = true; try { await fn(); } catch (e) { console.error(e); } finally { el.disabled = false; } };
+}
+function bind() {
+  const rid = S.room && S.room.id;
+  on('copyLink', async () => { await navigator.clipboard.writeText($('link').textContent); flash('コピーしました'); });
+  on('newRoom', async () => { await rpc('so_create_room', { p_day: dayId }); await reload(); });
+  on('addBots', async () => { await rpc('so_add_bots', { p_room: rid, p_n: Number($('nb').value) }); await reload(); });
+  on('start', async () => { await rpc('so_start', { p_room: rid }); await reload(); });
+  on('leave', async () => { setLeft(rid, true); await rpc('so_leave_room', { p_room: rid }); flash('このゲームは見学にしました'); await reload(); });
+  on('rejoin', async () => { setLeft(rid, false); await rpc('so_join_room', { p_room: rid }); await reload(); });
+  on('submitEntry', submitEntry);
+  on('skip', async () => { if (!confirm('まだ登録していない人を観戦者にして始めますか？')) return; flash(await rpc('so_host_skip', { p_room: rid })); await reload(); });
+  on('botEntry', async () => { flash(await rpc('so_bot_act', { p_room: rid, p_all: false })); await reload(); });
+  on('botOne', async () => { flash(await rpc('so_bot_act', { p_room: rid, p_all: false })); await reload(); });
+  on('botAll', async () => { flash(await rpc('so_bot_act', { p_room: rid, p_all: true })); await reload(); });
+  document.querySelectorAll('.pickGenre').forEach((b) => {
+    b.onclick = async () => {
+      document.querySelectorAll('.pickGenre').forEach((x) => { x.disabled = true; });
+      try { await rpc('so_choose_genre', { p_room: rid, p_genre: Number(b.dataset.g) }); await reload(); }
+      catch (e) { document.querySelectorAll('.pickGenre').forEach((x) => { x.disabled = false; }); }
+    };
+  });
+  on('endNow', async () => { if (!confirm('ここでゲームを終了して、結果へ進みますか？')) return; await rpc('so_end_now', { p_room: rid }); await reload(); });
+  on('revive', async () => { await rpc('so_zero_choice', { p_room: rid, p_choice: 'revive' }); await reload(); });
+  on('zeroEnd', async () => { if (!confirm('ここでゲームを終了しますか？')) return; await rpc('so_zero_choice', { p_room: rid, p_choice: 'end' }); await reload(); });
+  const act = (decl) => async () => {
+    ['actPlace', 'actUp', 'actDown'].forEach((x) => { if ($(x)) $(x).disabled = true; });
+    try { await rpc('so_act', { p_room: rid, p_decl: decl }); await reload(); }
+    catch (e) { ['actPlace', 'actUp', 'actDown'].forEach((x) => { if ($(x)) $(x).disabled = false; }); }
+  };
+  if ($('actPlace')) $('actPlace').onclick = act('place');
+  if ($('actUp')) $('actUp').onclick = act('up');
+  if ($('actDown')) $('actDown').onclick = act('down');
+  on('markLeft', async () => {
+    const p = $('leftWho').value; if (!p) return flash('抜けた人を選んでください', 'e');
+    if (!confirm(`${nameOf(p)} さんを抜ける扱いにしますか？（元に戻せません）`)) return;
+    await rpc('so_mark_left', { p_room: rid, p_person: p }); await reload();
+  });
+}
+
+boot();
+</script>
+</body>
+</html>
